@@ -2114,7 +2114,7 @@ function noteVersion(): void {
 }
 
 function getAutoUpdater() {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // oxlint-disable-next-line @typescript-eslint/no-require-imports
   return (require('electron-updater') as typeof import('electron-updater')).autoUpdater
 }
 

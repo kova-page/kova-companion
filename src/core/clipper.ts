@@ -45,7 +45,7 @@ export function replacedClips<T extends Pick<ClipRecord, 'file' | 'scenario' | '
 
 export function safeName(s: string): string {
   let out = String(s || 'clip')
-    // eslint-disable-next-line no-control-regex
+    // oxlint-disable-next-line no-control-regex
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
     .replace(/[. ]+$/, '')
     .trim()
