@@ -369,11 +369,12 @@ console.log('UI.json validation: ok')
   assert.equal(ru?.why === 'rankup' && ru.rank, 'Jade')
   assert.equal(c.clipReason('every', run, 999, null)?.why, 'run')
   {
-    const pb = (scenario: string, at: number, kind: 'pb' | 'rankup' | 'run' = 'pb') => ({
+    const pb = (scenario: string, at: number, kind: 'pb' | 'rankup' | 'run' = 'pb', score?: number) => ({
       file: `${scenario}-${at}`,
       scenario,
       at,
       kind,
+      ...(score !== undefined ? { score } : {}),
     })
     const list = [pb('Gridshot', 50), pb('gridshot', 150), pb('Gridshot', 160, 'rankup'), pb('Other', 170), pb('Gridshot', 180, 'run')]
     assert.deepEqual(
@@ -381,6 +382,17 @@ console.log('UI.json validation: ok')
       ['gridshot-150']
     )
     assert.deepEqual(c.replacedClips(list, pb('Gridshot', 200, 'rankup'), 100), [])
+
+    // Out-of-order PB completion: lower score must never replace higher score
+    const high = { file: 'Gridshot-high.mp4', scenario: 'Gridshot', at: 150, kind: 'pb' as const, score: 1000 }
+    const low = { file: 'Gridshot-low.mp4', scenario: 'Gridshot', at: 200, kind: 'pb' as const, score: 950 }
+    assert.deepEqual(c.replacedClips([high], low, 100), [])
+    assert.equal(c.supersededByBetterPb([high], low, 100), true)
+    assert.deepEqual(
+      c.replacedClips([low], high, 100).map((x) => x.file),
+      ['Gridshot-low.mp4']
+    )
+    assert.equal(c.supersededByBetterPb([low], high, 100), false)
   }
   assert.equal(
     c.clipPath('D:\\Clips', run, '.mkv'),

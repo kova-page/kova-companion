@@ -98,6 +98,11 @@ function hudRestore(idx: number): void {
 }
 
 let nudgeCommitT: ReturnType<typeof setTimeout> | null = null
+function cancelNudgeCommit(): void {
+  if (!nudgeCommitT) return
+  clearTimeout(nudgeCommitT)
+  nudgeCommitT = null
+}
 function flushNudgeCommit(): void {
   if (!nudgeCommitT) return
   clearTimeout(nudgeCommitT)
@@ -319,6 +324,7 @@ function hudSnap(item: HudItem, gx: number, gy: number): { x: number; y: number 
     }
   }
 
+  if (hud.factor <= 0) return { x: gx, y: gy }
   const thr = SNAP_PX / hud.factor
   const guides: Guide[] = []
   const pickAxis = (cands: SnapCandidate[], want: number, axisIsX: boolean) => {
@@ -399,6 +405,7 @@ function hudStartDrag(item: HudItem, e: PointerEvent): void {
   const startY = e.clientY
 
   const move = (ev: PointerEvent) => {
+    if (hud.factor <= 0) return
     const dx = (ev.clientX - startX) / hud.factor
     const dy = (ev.clientY - startY) / hud.factor
     const lead = starts.find((s) => s.m === item)!
@@ -442,6 +449,7 @@ function hudStartResize(item: HudItem, el: HTMLElement, e: PointerEvent): void {
   const startY = e.clientY
   const size = hudSizeOf(item)
   const move = (ev: PointerEvent) => {
+    if (hud.factor <= 0) return
     const w = Math.max(12, size.w + (ev.clientX - startX) / hud.factor)
     const h = Math.max(8, size.h + (ev.clientY - startY) / hud.factor)
     el.style.width = `${w * hud.factor}px`
@@ -473,7 +481,10 @@ function hudNudge(dx: number, dy: number): void {
   hud.dirty = true
   hudRender()
   if (nudgeCommitT) clearTimeout(nudgeCommitT)
-  nudgeCommitT = setTimeout(hudCommit, 400)
+  nudgeCommitT = setTimeout(() => {
+    nudgeCommitT = null
+    hudCommit()
+  }, 400)
 }
 
 function hudAlign(mode: string): void {
@@ -541,9 +552,25 @@ function hudAlign(mode: string): void {
   hudCommit()
 }
 
+function hudResize(): void {
+  if ($('#hud-view').classList.contains('hidden')) return
+  const wrap = $('#hud-canvas-wrap')
+  const canvas = $('#hud-canvas')
+  const width = wrap.clientWidth
+  if (width <= 0 || hud.res.x <= 0) return
+  const factor = width / hud.res.x
+  if (Math.abs(factor - hud.factor) < 1e-6 && canvas.style.width === `${width}px`) return
+  hud.factor = factor
+  canvas.style.width = `${width}px`
+  canvas.style.height = `${hud.res.y * hud.factor}px`
+  hudShowGuides([])
+  hudRender()
+}
+
 export function hudOpen(): void {
   const current = appCtx.current
   if (!current?.install) return
+  cancelNudgeCommit()
   hud.res = current.resolution || { x: 1920, y: 1080 }
   hud.items = hudParse(current.active?.ui)
   hud.selection = new Set()
@@ -562,12 +589,9 @@ export function hudOpen(): void {
   $('#hud-view').classList.remove('hidden')
   $('#hud-hint').textContent = `${hud.res.x}×${hud.res.y}`
 
-  const wrap = $('#hud-canvas-wrap')
   const canvas = $('#hud-canvas')
-  const width = wrap.clientWidth
-  hud.factor = width / hud.res.x
-  canvas.style.width = `${width}px`
-  canvas.style.height = `${hud.res.y * hud.factor}px`
+  canvas.style.width = ''
+  hudResize()
   hudRender()
   if (hudParseFailed)
     toast("Couldn't read your UI.json, so there's nothing to edit and Save is off.", 'err', 8000)
@@ -580,6 +604,8 @@ export function hudOpen(): void {
 }
 
 function hudClose(): void {
+  cancelNudgeCommit()
+  hud.dirty = false
   $('#hud-view').classList.add('hidden')
   appCtx.setView('presets')
   appCtx.refresh()
@@ -588,11 +614,16 @@ function hudClose(): void {
 export async function hudLeave(): Promise<boolean> {
   if (hud.dirty && !(await appConfirm('Discard your HUD changes?', { okLabel: 'Discard', danger: true })))
     return false
+  cancelNudgeCommit()
+  hud.dirty = false
   $('#hud-view').classList.add('hidden')
   return true
 }
 
 export function initHud(): void {
+  const wrap = $('#hud-canvas-wrap')
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => hudResize()).observe(wrap)
+  window.addEventListener('resize', hudResize)
   $('#hud-undo').addEventListener('click', hudUndo)
   $('#hud-redo').addEventListener('click', hudRedo)
   $('#hud-reset').addEventListener('click', () => {
@@ -600,6 +631,7 @@ export function initHud(): void {
     hudRestore(0)
   })
   $('#hud-save').addEventListener('click', async (e) => {
+    flushNudgeCommit()
     const btn = e.currentTarget as HTMLButtonElement
     btn.disabled = true
     let status: 'applied' | 'queued' | 'invalid' | 'error'

@@ -341,8 +341,15 @@ export function initProgress(): void {
     const card = tip.parentElement!.getBoundingClientRect()
     const r = hit.getBoundingClientRect()
     tip.innerHTML = `<span><span class="num">${hit.dataset.score}</span>${hit.dataset.pb ? ' <span class="pg-tip-pb">new best</span>' : ''}</span><span class="setting-desc">${esc(dayLabel(keyOf(new Date(Number(hit.dataset.ts)))))}, ${esc(clock(Number(hit.dataset.ts)))}</span>`
-    tip.style.left = `${r.left + r.width / 2 - card.left}px`
-    tip.style.top = `${r.top - card.top}px`
     tip.classList.remove('hidden')
+    const half = tip.offsetWidth / 2
+    const rawLeft = r.left + r.width / 2 - card.left
+    const clampedLeft = Math.max(half + 8, Math.min(rawLeft, card.width - half - 8))
+    tip.style.left = `${clampedLeft}px`
+    tip.style.top = `${r.top - card.top}px`
+  })
+  window.addEventListener('resize', () => {
+    $('#progress-view .pg-tip')?.classList.add('hidden')
+    $('#progress-view .pg-menu')?.classList.add('hidden')
   })
 }

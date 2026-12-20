@@ -9,6 +9,7 @@ import {
   ipcMain,
   powerMonitor,
   safeStorage,
+  screen,
   session,
   shell,
   type MenuItemConstructorOptions,
@@ -190,12 +191,41 @@ function listOptionsCached(install: string, rescan?: boolean): InstallOptions {
   return optionsCache.value
 }
 
+const WIN_DEFAULT_W = 940
+const WIN_DEFAULT_H = 680
+const WIN_MIN_W = 720
+const WIN_MIN_H = 520
+
+function clampBoundsToWorkArea(
+  bounds: { x: number; y: number; width: number; height: number },
+  wa: { x: number; y: number; width: number; height: number }
+): { x: number; y: number; width: number; height: number } {
+  const width = Math.min(bounds.width, wa.width)
+  const height = Math.min(bounds.height, wa.height)
+  const x = Math.max(wa.x, Math.min(bounds.x, wa.x + wa.width - width))
+  const y = Math.max(wa.y, Math.min(bounds.y, wa.y + wa.height - height))
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+}
+
+function fitWindowToDisplay(w: BrowserWindow): void {
+  if (w.isDestroyed() || w.isMinimized()) return
+  const bounds = w.getBounds()
+  const wa = screen.getDisplayMatching(bounds).workArea
+  w.setMinimumSize(Math.min(WIN_MIN_W, wa.width), Math.min(WIN_MIN_H, wa.height))
+  const next = clampBoundsToWorkArea(bounds, wa)
+  if (next.x !== bounds.x || next.y !== bounds.y || next.width !== bounds.width || next.height !== bounds.height)
+    w.setBounds(next)
+}
+
 function createWindow(): void {
+  const wa = screen.getPrimaryDisplay().workAreaSize
+  const minWidth = Math.min(WIN_MIN_W, wa.width)
+  const minHeight = Math.min(WIN_MIN_H, wa.height)
   win = new BrowserWindow({
-    width: 940,
-    height: 680,
-    minWidth: 720,
-    minHeight: 520,
+    width: Math.max(minWidth, Math.min(WIN_DEFAULT_W, wa.width)),
+    height: Math.max(minHeight, Math.min(WIN_DEFAULT_H, wa.height)),
+    minWidth,
+    minHeight,
     backgroundColor: '#111114',
     title: 'kova companion',
     icon: path.join(__dirname, 'assets', 'app.ico'),
@@ -239,6 +269,8 @@ function createWindow(): void {
 function showWindow(): void {
   if (!win || win.isDestroyed()) createWindow()
   else {
+    if (win.isMinimized()) win.restore()
+    fitWindowToDisplay(win)
     win.show()
     win.focus()
   }
@@ -423,7 +455,8 @@ function flushPending({ knownClosed = false }: { knownClosed?: boolean } = {}): 
   } else if (pending.primary) {
     const name = pending.primary.proxyName
     if (typeof name === 'string' && k.proxyThemeName(name) === name) {
-      if (!k.setProxyThemeName(install, name)) k.writeProxyTheme(install, pending.primary, name)
+      if (!k.setProxyThemeName(install, name) && k.hasThemeFields(pending.primary))
+        k.writeProxyTheme(install, pending.primary, name)
     }
     k.applyPrimary(install, pending.primary)
   }
@@ -464,7 +497,7 @@ function deactivatePresets(): { ok: boolean; queued?: boolean; error?: string } 
   const dir = baselineDir()
   const install = requireInstall()
   const p = k.paths(install)
-  const running = gameRunning()
+  const running = gameRunningNow()
   const read = (n: string) => {
     const f = path.join(dir, n)
     return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null
@@ -536,7 +569,14 @@ function doApplyPreset(preset: Preset): ApplyResult {
     if (prev.ui != null) next.ui = prev.ui
     const prevName = prev.primary?.proxyName
     const keepTheme = !k.hasThemeFields(preset.primary) || (!primaryChanged && k.proxyThemeSelected(install))
-    if (keepTheme && primaryIntent && typeof prevName === 'string') {
+    if (keepTheme && typeof prevName === 'string') {
+      if (!primaryIntent) {
+        primaryIntent = { stringSettings: {} }
+        next.primary = primaryIntent
+      }
+      if (!k.hasThemeFields(preset.primary) && prev.primary && k.hasThemeFields(prev.primary)) {
+        overlayPrimary(primaryIntent, k.themePart(prev.primary))
+      }
       primaryIntent.proxyName = prevName
       if (!primaryIntent.stringSettings) primaryIntent.stringSettings = {}
       primaryIntent.stringSettings.CurrentThemeName = prevName
@@ -857,6 +897,8 @@ ipcMain.handle('presets:reorder', (_e, orderedIds: string[]) => {
 
 ipcMain.handle('presets:setHotkey', (_e, id: string, hotkey: string | null) => {
   const presets = store.load(userData())
+  const target = presets.find((x) => x.id === id)
+  const prevHotkey = target?.hotkey
   let movedFrom: Preset | null = null
   for (const p of presets) {
     if (p.id === id) p.hotkey = hotkey || undefined
@@ -868,8 +910,7 @@ ipcMain.handle('presets:setHotkey', (_e, id: string, hotkey: string | null) => {
   store.save(userData(), presets)
   registerHotkeys()
   if (hotkey && !globalShortcut.isRegistered(hotkey)) {
-    const p = presets.find((x) => x.id === id)
-    if (p) p.hotkey = undefined
+    if (target) target.hotkey = prevHotkey
     if (movedFrom) movedFrom.hotkey = hotkey
     store.save(userData(), presets)
     registerHotkeys()
@@ -998,7 +1039,10 @@ function kovaForget(): void {
 }
 
 async function refreshKovaUser(): Promise<void> {
-  const res = await kovaFetch('/api/companion/me')
+  const tok = kovaToken
+  if (!tok) return
+  const res = await kovaFetch('/api/companion/me', { token: tok })
+  if (kovaToken !== tok) return
   if (res?.status === 401) return kovaForget()
   if (!res?.ok) return
   const me = (await res.json().catch(() => null)) as {
@@ -1007,7 +1051,7 @@ async function refreshKovaUser(): Promise<void> {
     avatarUrl?: string | null
     rank?: { name?: string; benchmark?: string; color?: string | null; icon?: string | null } | null
   } | null
-  if (!me?.username) return
+  if (kovaToken !== tok || !me?.username) return
   const prev = kovaUser
   kovaUser = {
     username: me.username,
@@ -1083,9 +1127,11 @@ let kovaLiveTimer: ReturnType<typeof setInterval> | null = null
 let kovaLiveOffTimer: ReturnType<typeof setTimeout> | null = null
 
 function postKovaLive(running: boolean): Promise<void> {
-  if (!kovaToken) return Promise.resolve()
-  return kovaFetch('/api/companion/live', { method: 'POST', body: JSON.stringify({ running }) })
+  const tok = kovaToken
+  if (!tok) return Promise.resolve()
+  return kovaFetch('/api/companion/live', { method: 'POST', body: JSON.stringify({ running }), token: tok })
     .then((r) => {
+      if (kovaToken !== tok) return
       if (r?.status === 401) kovaForget()
     })
     .catch(() => {})
@@ -1128,7 +1174,8 @@ function pushKovaSetup(): Promise<void> {
 }
 async function postKovaSetup(): Promise<void> {
   const install = findInstall()
-  if (!install || !kovaToken || !kovaSyncOn()) return
+  const tok = kovaToken
+  if (!install || !tok || !kovaSyncOn()) return
   let body: string
   try {
     body = JSON.stringify(companion.setupPayload(install, readPending()?.primary?.proxyName))
@@ -1136,7 +1183,8 @@ async function postKovaSetup(): Promise<void> {
     return
   }
   if (body === kovaLastSent) return
-  const res = await kovaFetch('/api/companion/setup', { method: 'POST', body })
+  const res = await kovaFetch('/api/companion/setup', { method: 'POST', body, token: tok })
+  if (kovaToken !== tok) return
   if (res?.status === 401) return kovaForget()
   if (res?.ok) kovaLastSent = body
   else if (kovaWatcher) scheduleKovaPush(KOVA_RETRY_MS)
@@ -1295,16 +1343,19 @@ let statsWatcher: fs.FSWatcher | null = null
 const seenStats = new Set<string>()
 
 async function loadProgress({ source, difficulty }: { source?: string; difficulty?: string } = {}) {
-  if (!kovaToken) return { ok: false as const, reason: 'signed-out' as const }
+  const tok = kovaToken
+  if (!tok) return { ok: false as const, reason: 'signed-out' as const }
   const qs = new URLSearchParams()
   if (source) qs.set('source', source)
   if (difficulty) qs.set('difficulty', difficulty)
-  const res = await kovaFetch(`/api/companion/benchmark?${qs}`)
+  const res = await kovaFetch(`/api/companion/benchmark?${qs}`, { token: tok })
+  if (kovaToken !== tok) return { ok: false as const, reason: 'signed-out' as const }
   if (res?.status === 401) {
     kovaForget()
     return { ok: false as const, reason: 'signed-out' as const }
   }
   const bench = res?.ok ? ((await res.json().catch(() => null)) as BenchmarkPayload | null) : null
+  if (kovaToken !== tok) return { ok: false as const, reason: 'signed-out' as const }
   if (!bench?.scenarios) return { ok: false as const, reason: 'offline' as const }
   if (bench.scoresUnavailable && progressBench?.source === bench.source && progressBench.difficulty === bench.difficulty) {
     const had = new Map(progressBench.scenarios.map((s) => [s.name, s.best]))
@@ -1319,6 +1370,7 @@ async function loadProgress({ source, difficulty }: { source?: string; difficult
   )
   const iconOf = new Map(bench.scenarios.flatMap((s) => (s.thresholds || []).map((t) => [t.rank, t.icon] as const)))
   const art = new Map(await Promise.all([...iconOf].map(async ([rank, icon]) => [rank, await rankIconData(icon)] as const)))
+  if (kovaToken !== tok) return { ok: false as const, reason: 'signed-out' as const }
   for (const r of rows) if (r.rank) r.rank.iconData = art.get(r.rank.name) || null
   startStatsWatch()
   return {
@@ -1685,6 +1737,16 @@ function rmQuiet(file: string): void {
   }
 }
 
+let clipsQueue: Promise<void> = Promise.resolve()
+function enqueueClipOp<T>(fn: () => Promise<T>): Promise<T> {
+  const next = clipsQueue.then(fn, fn)
+  clipsQueue = next.then(
+    () => {},
+    () => {}
+  )
+  return next
+}
+
 async function finishClip(job: PendingClipJob, src: string): Promise<void> {
   if (!src || !fs.existsSync(src)) return
   const cfg = clipCfg()
@@ -1726,21 +1788,38 @@ async function finishClip(job: PendingClipJob, src: string): Promise<void> {
     at: Date.now(),
     trimmed,
   }
-  const gone = new Set<string>()
-  if (cfg.replacePb && gameStartedAt != null) {
-    for (const old of clipper.replacedClips(loadClips(), clip, gameStartedAt)) {
-      if (!VIDEO_EXT.has(path.extname(old.file).toLowerCase())) continue
-      try {
-        if (fs.existsSync(old.file)) await shell.trashItem(old.file)
-        gone.add(old.file)
-        log('clip replaced', old.file)
-      } catch (e) {
-        log('clip replace failed', old.file, (e as Error)?.message)
+  const saved = await enqueueClipOp(async () => {
+    const existing = loadClips()
+    const gone = new Set<string>()
+    if (cfg.replacePb && gameStartedAt != null) {
+      if (clipper.supersededByBetterPb(existing, clip, gameStartedAt)) {
+        if (VIDEO_EXT.has(path.extname(dest).toLowerCase()) && fs.existsSync(dest)) {
+          try {
+            await shell.trashItem(dest)
+          } catch (e) {
+            log('clip supersede cleanup failed', dest, (e as Error)?.message)
+          }
+        }
+        log('clip skipped (superseded by better PB)', dest)
+        return false
+      }
+      for (const old of clipper.replacedClips(existing, clip, gameStartedAt)) {
+        if (!VIDEO_EXT.has(path.extname(old.file).toLowerCase())) continue
+        try {
+          if (fs.existsSync(old.file)) await shell.trashItem(old.file)
+          gone.add(old.file)
+          log('clip replaced', old.file)
+        } catch (e) {
+          log('clip replace failed', old.file, (e as Error)?.message)
+        }
       }
     }
-  }
-  const kept = loadClips().filter((c) => !gone.has(c.file))
-  k.writeFileAtomic(clipsFile(), JSON.stringify([clip, ...kept].slice(0, CLIPS_KEPT), null, 2))
+    const kept = existing.filter((c) => !gone.has(c.file))
+    const merged = [clip, ...kept].sort((a, b) => b.at - a.at).slice(0, CLIPS_KEPT)
+    k.writeFileAtomic(clipsFile(), JSON.stringify(merged, null, 2))
+    return true
+  })
+  if (!saved) return
   log('clip saved', dest)
   if (windowUnseen() && Notification.isSupported())
     new Notification({ title: `Clip saved: ${run.scenario}`, body: `${run.score}, ${why}` }).show()
@@ -1804,23 +1883,25 @@ ipcMain.handle('clip:openFolder', () => {
 ipcMain.handle('clip:play', (_e, file: string) => {
   if (loadClips().some((c) => c.file === file) && VIDEO_EXT.has(path.extname(file).toLowerCase())) shell.openPath(file)
 })
-ipcMain.handle('clip:delete', async (_e, file: string) => {
-  const clips = loadClips()
-  if (!clips.some((c) => c.file === file)) return { ok: false }
-  if (fs.existsSync(file)) {
-    if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) return { ok: false }
-    try {
-      await shell.trashItem(file)
-    } catch (e) {
-      log('clip delete failed', file, (e as Error)?.message)
-      return { ok: false, error: "Couldn't move that clip to the Recycle Bin - is it open somewhere?" }
+ipcMain.handle('clip:delete', (_e, file: string) =>
+  enqueueClipOp(async () => {
+    const clips = loadClips()
+    if (!clips.some((c) => c.file === file)) return { ok: false }
+    if (fs.existsSync(file)) {
+      if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) return { ok: false }
+      try {
+        await shell.trashItem(file)
+      } catch (e) {
+        log('clip delete failed', file, (e as Error)?.message)
+        return { ok: false, error: "Couldn't move that clip to the Recycle Bin - is it open somewhere?" }
+      }
     }
-  }
-  k.writeFileAtomic(clipsFile(), JSON.stringify(clips.filter((c) => c.file !== file), null, 2))
-  log('clip deleted', file)
-  clipNotify()
-  return { ok: true }
-})
+    k.writeFileAtomic(clipsFile(), JSON.stringify(clips.filter((c) => c.file !== file), null, 2))
+    log('clip deleted', file)
+    clipNotify()
+    return { ok: true }
+  })
+)
 
 // ---- tournaments ----
 const TOURNEY_FAST_MS = 60 * 1000
@@ -1837,9 +1918,10 @@ function rememberReminded(key: string): void {
 }
 
 async function loadTournaments({ announce = true }: { announce?: boolean } = {}) {
-  if (!kovaToken) return { ok: false as const, reason: 'signed-out' as const }
   const tok = kovaToken
-  const res = await kovaFetch('/api/companion/tournaments')
+  if (!tok) return { ok: false as const, reason: 'signed-out' as const }
+  const res = await kovaFetch('/api/companion/tournaments', { token: tok })
+  if (kovaToken !== tok) return { ok: false as const, reason: 'signed-out' as const }
   if (res?.status === 401) {
     kovaForget()
     return { ok: false as const, reason: 'signed-out' as const }
@@ -1916,16 +1998,21 @@ function scheduleTournaments(): void {
 
 ipcMain.handle('tournaments:get', () => loadTournaments({ announce: false }))
 ipcMain.handle('tournaments:checkIn', async (_e, id: string) => {
+  const tok = kovaToken
+  if (!tok) return { ok: false, error: 'Signed out of kova.' }
   if (!tourneyData?.current?.some((t) => t.id === id)) return { ok: false, error: 'Unknown tournament.' }
   const res = await kovaFetch('/api/companion/tournaments/checkin', {
     method: 'POST',
     body: JSON.stringify({ tournamentId: id }),
+    token: tok,
   })
+  if (kovaToken !== tok) return { ok: false, error: 'Signed out of kova.' }
   if (res?.status === 401) {
     kovaForget()
     return { ok: false, error: 'Signed out of kova.' }
   }
   const data = res ? ((await res.json().catch(() => ({}))) as { error?: string }) : {}
+  if (kovaToken !== tok) return { ok: false, error: 'Signed out of kova.' }
   await loadTournaments({ announce: false }).catch(() => {})
   return res?.ok ? { ok: true } : { ok: false, error: data.error || "Couldn't reach kova." }
 })
@@ -1942,9 +2029,10 @@ ipcMain.handle('tournaments:open', (_e, slug: string) => {
 let challengeData: ChallengePayload | null = null
 
 async function loadChallenge() {
-  if (!kovaToken) return { ok: false as const, reason: 'signed-out' as const }
   const tok = kovaToken
-  const res = await kovaFetch('/api/companion/challenge')
+  if (!tok) return { ok: false as const, reason: 'signed-out' as const }
+  const res = await kovaFetch('/api/companion/challenge', { token: tok })
+  if (kovaToken !== tok) return { ok: false as const, reason: 'signed-out' as const }
   if (res?.status === 401) {
     kovaForget()
     return { ok: false as const, reason: 'signed-out' as const }
@@ -1999,11 +2087,13 @@ async function pollSnipes(): Promise<void> {
   const fresh: companion.IncomingSnipe[] = []
   for (let page = 0; page < 10; page++) {
     const qs = new URLSearchParams({ ...(cursor && { after: cursor }), ...(!baseline && { yours: '1' }) })
-    const res = await kovaFetch(`/api/companion/snipes${qs.size ? `?${qs}` : ''}`)
+    const res = await kovaFetch(`/api/companion/snipes${qs.size ? `?${qs}` : ''}`, { token: tok })
+    if (kovaToken !== tok) return
     if (res?.status === 401) return kovaForget()
     const data = res?.ok
       ? ((await res.json().catch(() => null)) as { pbs?: companion.IncomingSnipe[]; cursor?: string } | null)
       : null
+    if (kovaToken !== tok) return
     if (!Array.isArray(data?.pbs)) return
     fresh.push(...data.pbs)
     if (data.cursor) cursor = data.cursor
@@ -2213,6 +2303,11 @@ app.whenReady().then(() => {
     delete s.launchOnStartup
     saveSettings(s)
   }
+  const onDisplayChange = () => {
+    if (win && !win.isDestroyed()) fitWindowToDisplay(win)
+  }
+  screen.on('display-metrics-changed', onDisplayChange)
+  screen.on('display-removed', onDisplayChange)
   app.on('activate', showWindow)
 })
 

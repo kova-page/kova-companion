@@ -17,6 +17,8 @@ interface TestEnv {
   userData: string
   running: boolean
   openDialog: { canceled: boolean; filePaths: string[] } | null
+  rejectHotkeys: Set<string>
+  trashed: string[]
 }
 
 let env: TestEnv | null = null
@@ -94,6 +96,8 @@ const UI_B = '{"windowPositionSettings":[{"windowName":"FPS","position":{"x":222
 
 const SEAM =
   '\n;module.exports.__test = { flushPending, doApplyPreset, readActiveMerged, deactivatePresets,' +
+  ' clampBoundsToWorkArea, finishClip, refreshKovaUser, kovaState,' +
+  ' setKovaToken: (v) => { kovaToken = v }, setGameStartedAt: (v) => { gameStartedAt = v },' +
   ' setGameRunning: (v) => { gameRunningCache = v } }\n'
 
 interface MainTestHooks {
@@ -101,6 +105,18 @@ interface MainTestHooks {
   doApplyPreset(preset: Preset): ApplyResult
   readActiveMerged(install: string): { active: ActiveSnapshot; pending: boolean }
   deactivatePresets(): { ok: boolean; queued?: boolean; error?: string }
+  clampBoundsToWorkArea(
+    bounds: { x: number; y: number; width: number; height: number },
+    wa: { x: number; y: number; width: number; height: number }
+  ): { x: number; y: number; width: number; height: number }
+  finishClip(
+    job: { run: { scenario: string; ts: number; score: number; durationMs: number | null }; reason: { why: 'pb'; gain: number | null }; savedAt: number },
+    src: string
+  ): Promise<void>
+  refreshKovaUser(): Promise<void>
+  kovaState(): { signedIn: boolean; user: { username: string } | null }
+  setKovaToken(v: string | null): void
+  setGameStartedAt(v: number | null): void
   setGameRunning(v: boolean): void
 }
 
@@ -138,8 +154,24 @@ function boot(tag: string) {
       commandLine: { appendSwitch: noop },
     },
     ipcMain: { handle: (ch: string, fn: (_e: unknown, ...args: unknown[]) => unknown) => (handlers[ch] = fn), on: noop },
-    globalShortcut: { register: () => true, unregisterAll: noop, isRegistered: () => true },
-    shell: { openExternal: noop, showItemInFolder: noop },
+    globalShortcut: {
+      register: (hk: string) => !env!.rejectHotkeys.has(hk),
+      unregisterAll: noop,
+      isRegistered: (hk: string) => !env!.rejectHotkeys.has(hk),
+    },
+    shell: {
+      openExternal: noop,
+      showItemInFolder: noop,
+      trashItem: async (file: string) => {
+        env!.trashed.push(file)
+        fs.rmSync(file, { force: true })
+      },
+    },
+    screen: {
+      getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1040 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+      on: noop,
+    },
     dialog: {
       showOpenDialog: async () => env!.openDialog || { canceled: true, filePaths: [] },
       showSaveDialog: async () => ({ canceled: true }),
@@ -151,7 +183,7 @@ function boot(tag: string) {
     Menu: { buildFromTemplate: (t: unknown) => t },
   }
 
-  env = { root, install, userData, running: false, openDialog: null }
+  env = { root, install, userData, running: false, openDialog: null, rejectHotkeys: new Set(), trashed: [] }
   const Mod = Module as unknown as {
     new (id: string, parent: unknown): NodeModuleInternal & { filename: string; paths: string[]; exports: { __test: MainTestHooks } }
     _nodeModulePaths(from: string): string[]
@@ -492,6 +524,140 @@ test('presets:import sanitizes hostile presets', async () => {
 
   env!.openDialog = null
   assert.deepEqual(await h.invoke('presets:import'), { ok: false, canceled: true })
+})
+
+test('deactivatePresets uses live game check even when cached running state is stale', () => {
+  const h = boot('t9-stale-deactivate')
+  const A = h.build({ name: 'A', theme: 'Daylight', sens: 35 })
+  h.t.doApplyPreset(A)
+  const primaryBefore = h.read('PrimaryUserSettings.json')
+
+  // Game just launched, but 3s cached poll still says false
+  env!.running = true
+  h.t.setGameRunning(false)
+  const res = h.t.deactivatePresets()
+  assert.deepEqual(res, { ok: true, queued: true })
+  assert.equal(h.read('PrimaryUserSettings.json'), primaryBefore)
+  assert.equal(h.pending()?.primaryRaw, PRIMARY_JSON)
+
+  // Once the game actually exits, flushing restores original settings cleanly
+  h.setRunning(false)
+  assert.equal(h.t.flushPending(), true)
+  assert.equal(h.read('PrimaryUserSettings.json'), PRIMARY_JSON)
+  assert.equal(h.pending(), null)
+})
+
+test('sens-only mid-session apply preserves theme visuals and rebuilds deleted proxy', () => {
+  const h = boot('t10-sens-only-proxy')
+  const A = h.build({ name: 'A', theme: 'Daylight' })
+  h.setRunning(true)
+  h.t.doApplyPreset(A)
+
+  h.t.doApplyPreset({ id: 's', name: 'sens only', weapon: {}, primary: { floatSettings: { XSens: 5.5, YSens: 5.5 } } })
+  const q = h.pending() as { primary: { proxyName?: string; stringSettings?: Record<string, string> } }
+  assert.equal(q.primary.proxyName, '!KovaPreset - Daylight')
+  assert.equal(q.primary.stringSettings?.WallMaterial, 'WHITE WOOD BOARD')
+
+  // Simulate Steam Verify deleting !KovaPreset.json before quit flush
+  fs.rmSync(path.join(h.install, 'Saved', 'SaveGames', 'Themes', '!KovaPreset.json'))
+  h.setRunning(false)
+  assert.equal(h.t.flushPending(), true)
+  assert.equal(h.selected(), '!KovaPreset - Daylight')
+  assert.equal(h.primary().stringSettings?.WallMaterial, 'WHITE WOOD BOARD')
+  assert.equal(h.primary().floatSettings?.XSens, 5.5)
+  assert.equal(h.proxy().themeName, '!KovaPreset - Daylight')
+  assert.equal(h.proxy().wallMaterial, 'WHITE WOOD BOARD')
+})
+
+test('failed hotkey rebind preserves existing hotkey and conflicting preset hotkey', () => {
+  const h = boot('t11-hotkey-rollback')
+  const A = h.build({ name: 'A', crosshair: 'dot.png' })
+  const B = h.build({ name: 'B', crosshair: 'cross2.png' })
+  h.invoke('presets:setHotkey', A.id, 'F1')
+  h.invoke('presets:setHotkey', B.id, 'F2')
+
+  env!.rejectHotkeys.add('F3')
+  let presets = h.invoke<Preset[]>('presets:setHotkey', A.id, 'F3')
+  assert.equal(presets.find((p) => p.id === A.id)?.hotkey, 'F1')
+
+  env!.rejectHotkeys.add('F2')
+  presets = h.invoke<Preset[]>('presets:setHotkey', A.id, 'F2')
+  assert.equal(presets.find((p) => p.id === A.id)?.hotkey, 'F1')
+  assert.equal(presets.find((p) => p.id === B.id)?.hotkey, 'F2')
+})
+
+test('out-of-order PB clip completion keeps the higher-scoring PB clip', async () => {
+  const h = boot('t12-clip-race')
+  const clipsDir = path.join(h.root, 'clips')
+  fs.mkdirSync(clipsDir, { recursive: true })
+  h.invoke('clip:set', { on: true, mode: 'pb', trim: false, replacePb: true })
+  fs.writeFileSync(
+    path.join(h.userData, 'settings.json'),
+    JSON.stringify({ clip: { on: true, mode: 'pb', trim: false, replacePb: true, folder: clipsDir } })
+  )
+  const sessionStart = Date.now() - 10_000
+  h.t.setGameStartedAt(sessionStart)
+
+  const srcHigh = path.join(h.root, 'high.mp4')
+  const srcLow = path.join(h.root, 'low.mp4')
+  fs.writeFileSync(srcHigh, 'high-video')
+  fs.writeFileSync(srcLow, 'low-video')
+
+  // Higher-scoring PB finishes first, slower lower-scoring PB finishes second
+  await h.t.finishClip(
+    { run: { scenario: 'Gridshot', ts: sessionStart + 5000, score: 110, durationMs: 60000 }, reason: { why: 'pb', gain: 10 }, savedAt: sessionStart + 6000 },
+    srcHigh
+  )
+  await h.t.finishClip(
+    { run: { scenario: 'Gridshot', ts: sessionStart + 2000, score: 100, durationMs: 60000 }, reason: { why: 'pb', gain: 5 }, savedAt: sessionStart + 3000 },
+    srcLow
+  )
+
+  const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'clips.json'), 'utf8')) as { score: number; file: string }[]
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].score, 110)
+  assert.equal(fs.existsSync(saved[0].file), true)
+  assert.equal(env!.trashed.length, 1)
+})
+
+test('stale kova API 401 or 200 after account switch does not corrupt active session', async () => {
+  const h = boot('t13-kova-token-guard')
+  const origFetch = globalThis.fetch
+  let resolveFetch!: (res: Response) => void
+  try {
+    h.t.setKovaToken('tok-A')
+    globalThis.fetch = (() => new Promise<Response>((res) => (resolveFetch = res))) as typeof fetch
+    const stale401 = h.t.refreshKovaUser()
+    // User switches to account B while request for A is still in flight
+    h.t.setKovaToken('tok-B')
+    resolveFetch(new Response(null, { status: 401 }))
+    await stale401
+    assert.equal(h.t.kovaState().signedIn, true)
+
+    // Stale 200 after sign-out must not repopulate kovaUser
+    const stale200 = h.t.refreshKovaUser()
+    h.t.setKovaToken(null)
+    resolveFetch(new Response(JSON.stringify({ username: 'old-user' }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    await stale200
+    assert.equal(h.t.kovaState().signedIn, false)
+    assert.equal(h.t.kovaState().user, null)
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('clampBoundsToWorkArea keeps window inside display work area after resize or DPI change', () => {
+  const h = boot('t14-window-bounds')
+  // Default 940x680 on a 150% DPI 1080p laptop workArea (1280x672)
+  assert.deepEqual(
+    h.t.clampBoundsToWorkArea({ x: 100, y: 50, width: 940, height: 680 }, { x: 0, y: 0, width: 1280, height: 672 }),
+    { x: 100, y: 0, width: 940, height: 672 }
+  )
+  // Window stranded off-screen after disconnecting a secondary monitor
+  assert.deepEqual(
+    h.t.clampBoundsToWorkArea({ x: 2400, y: -200, width: 940, height: 680 }, { x: 0, y: 0, width: 1920, height: 1040 }),
+    { x: 980, y: 0, width: 940, height: 680 }
+  )
 })
 
 ;(async () => {

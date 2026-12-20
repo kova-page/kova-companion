@@ -149,6 +149,7 @@ const cpick = (() => {
       if (e.key === 'Escape') close()
     })
     document.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
   }
   function set(hexVal: string, fromHexInput?: boolean): void {
     if (!state) return
@@ -721,6 +722,7 @@ function renderPresets(presets: Preset[], active: ActiveSnapshot): void {
     const commit = async () => {
       const name = input.value.trim() || 'Untitled'
       input.value = name
+      await flushWeaponWrite()
       await window.kova.rename(preset.id, name)
       preset.name = name
     }
@@ -747,10 +749,12 @@ function renderPresets(presets: Preset[], active: ActiveSnapshot): void {
     row.querySelector('.edit')!.addEventListener('click', () => openEditor(preset))
     row.querySelector('.hotkey')!.addEventListener('click', (e) => recordHotkey(preset, e.currentTarget as HTMLElement))
     row.querySelector('.dup')!.addEventListener('click', async () => {
+      await flushWeaponWrite()
       appCtx.current!.presets = await window.kova.duplicate(preset.id)
       renderPresets(appCtx.current!.presets, appCtx.current!.active!)
     })
     row.querySelector('.exp')!.addEventListener('click', async () => {
+      await flushWeaponWrite()
       const res = await window.kova.exportPresets(preset.id)
       if (res.ok) toast('Preset exported.')
       else if (!res.canceled) toast(esc(res.error || 'Export failed.'), 'err')
@@ -758,6 +762,7 @@ function renderPresets(presets: Preset[], active: ActiveSnapshot): void {
     const applyBtn = row.querySelector('.apply')!
     if (!activeNow) applyBtn.addEventListener('click', () => applyPreset(preset))
     row.querySelector('.del')!.addEventListener('click', async () => {
+      await flushWeaponWrite()
       appCtx.current!.presets = await window.kova.remove(preset.id)
       renderPresets(appCtx.current!.presets, appCtx.current!.active!)
     })
@@ -795,6 +800,7 @@ function renderPresets(presets: Preset[], active: ActiveSnapshot): void {
         row.classList.remove('dragging')
         document.body.classList.remove('row-dragging')
         dragReordering = false
+        await flushWeaponWrite()
         appCtx.current!.presets = await window.kova.reorder(rows().map((el) => el.dataset.id!))
         renderPresets(appCtx.current!.presets, appCtx.current!.active!)
       }
@@ -815,6 +821,7 @@ function recordHotkey(preset: Preset, chip: HTMLElement): void {
     e.stopPropagation()
     if (e.key === 'Escape') return cleanup()
     if (e.key === 'Backspace' || e.key === 'Delete') {
+      await flushWeaponWrite()
       appCtx.current!.presets = await window.kova.setHotkey(preset.id, null)
       cleanup()
       renderPresets(appCtx.current!.presets, appCtx.current!.active!)
@@ -836,6 +843,7 @@ function recordHotkey(preset: Preset, chip: HTMLElement): void {
       return
     }
     const accel = [...mods, main].join('+')
+    await flushWeaponWrite()
     appCtx.current!.presets = await window.kova.setHotkey(preset.id, accel)
     cleanup()
     renderPresets(appCtx.current!.presets, appCtx.current!.active!)
@@ -871,17 +879,31 @@ async function restartGame(): Promise<void> {
 }
 
 let weaponWrite: { id: string; patch: WeaponSettings; timer: ReturnType<typeof setTimeout> } | null = null
+let weaponFlushChain: Promise<void> = Promise.resolve()
 function queueWeaponWrite(id: string, patch: WeaponSettings): void {
-  if (weaponWrite && weaponWrite.id !== id) flushWeaponWrite()
+  if (weaponWrite && weaponWrite.id !== id) void flushWeaponWrite()
   clearTimeout(weaponWrite?.timer)
-  weaponWrite = { id, patch: { ...weaponWrite?.patch, ...patch }, timer: setTimeout(flushWeaponWrite, 250) }
+  weaponWrite = {
+    id,
+    patch: { ...weaponWrite?.patch, ...patch },
+    timer: setTimeout(() => void flushWeaponWrite(), 250),
+  }
 }
-async function flushWeaponWrite(): Promise<void> {
+function flushWeaponWrite(): Promise<void> {
   const w = weaponWrite
-  if (!w) return
-  weaponWrite = null
-  clearTimeout(w.timer)
-  appCtx.current!.presets = await window.kova.updateWeapon(w.id, w.patch)
+  if (w) {
+    weaponWrite = null
+    clearTimeout(w.timer)
+    weaponFlushChain = weaponFlushChain
+      .then(async () => {
+        const updated = await window.kova.updateWeapon(w.id, w.patch)
+        const fresh = updated.find((p) => p.id === w.id)
+        const cur = appCtx.current?.presets?.find((p) => p.id === w.id)
+        if (fresh && cur) cur.weapon = fresh.weapon
+      })
+      .catch(() => {})
+  }
+  return weaponFlushChain
 }
 
 async function applyPreset(preset: Preset): Promise<void> {
@@ -935,6 +957,7 @@ async function refresh(rescan?: boolean): Promise<void> {
   if (document.querySelector('#hud-view:not(.hidden)')) return
   if (dragReordering) return
   if (cpick.isOpen()) return
+  if (weaponWrite) return
   const current = await window.kova.state(rescan ? { rescan: true } : undefined)
   appCtx.current = current
   if (rescan || current.install !== prevInstall) {
@@ -1231,6 +1254,7 @@ $('#b-create').addEventListener('click', async () => {
   } catch (err) {
     return toast(esc((err as Error).message), 'err')
   }
+  await flushWeaponWrite()
   if (editingPresetId) {
     appCtx.current!.presets = await window.kova.updatePreset(editingPresetId, picks)
     editingPresetId = null

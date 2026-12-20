@@ -31,15 +31,40 @@ export function clipReason(
   return null
 }
 
-export function replacedClips<T extends Pick<ClipRecord, 'file' | 'scenario' | 'at' | 'kind'>>(
+export function replacedClips<T extends Pick<ClipRecord, 'file' | 'scenario' | 'at' | 'kind'> & { score?: number }>(
   clips: T[],
-  clip: Pick<ClipRecord, 'file' | 'scenario' | 'kind'>,
+  clip: Pick<ClipRecord, 'file' | 'scenario' | 'kind'> & { at?: number; score?: number },
   sessionStart: number
 ): T[] {
   if (clip.kind !== 'pb') return []
   const key = clip.scenario.toLowerCase()
-  return clips.filter(
-    (c) => c.kind === 'pb' && c.file !== clip.file && c.at >= sessionStart && String(c.scenario).toLowerCase() === key
+  return clips.filter((c) => {
+    if (c.kind !== 'pb' || c.file === clip.file || c.at < sessionStart || String(c.scenario).toLowerCase() !== key)
+      return false
+    if (typeof clip.score === 'number' && typeof c.score === 'number') {
+      if (c.score > clip.score) return false
+      if (c.score === clip.score && typeof clip.at === 'number' && c.at >= clip.at) return false
+    } else if (typeof clip.at === 'number' && c.at >= clip.at) {
+      return false
+    }
+    return true
+  })
+}
+
+export function supersededByBetterPb<T extends Pick<ClipRecord, 'file' | 'scenario' | 'at' | 'kind' | 'score'>>(
+  clips: T[],
+  clip: Pick<ClipRecord, 'file' | 'scenario' | 'at' | 'kind' | 'score'>,
+  sessionStart: number
+): boolean {
+  if (clip.kind !== 'pb') return false
+  const key = clip.scenario.toLowerCase()
+  return clips.some(
+    (c) =>
+      c.kind === 'pb' &&
+      c.file !== clip.file &&
+      c.at >= sessionStart &&
+      String(c.scenario).toLowerCase() === key &&
+      (c.score > clip.score || (c.score === clip.score && c.at > clip.at))
   )
 }
 
