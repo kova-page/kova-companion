@@ -102,6 +102,33 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow())
 }
 
+const CHROMIUM_MEMORY_FEATURES = [
+  'VizBufferQueueDiscardOnVisibilityChange',
+  'ClearCanvasResourcesInBackground',
+  'V8FlushCodeBasedOnTabVisibility',
+  'V8FlushBytecode',
+  'V8FlushBaselineCode',
+  'TrimImperceptibleProcess',
+  'ForwardMemoryPressureToBlinkIsolates',
+  'ReleaseResourceDecodedDataOnMemoryPressure',
+  'ReleaseResourceStrongReferencesOnMemoryPressure',
+]
+
+app.commandLine.appendSwitch('enable-low-end-device-mode')
+app.commandLine.appendSwitch('aggressive-cache-discard')
+app.commandLine.appendSwitch('disable-back-forward-cache')
+app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('disable-gpu-early-init')
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+app.commandLine.appendSwitch('disk-cache-size', '1048576')
+app.commandLine.appendSwitch('skia-font-cache-limit-mb', '1')
+app.commandLine.appendSwitch('skia-resource-cache-limit-mb', '16')
+app.commandLine.appendSwitch('force-gpu-mem-discardable-limit-mb', '16')
+app.commandLine.appendSwitch('gpu-program-cache-size-kb', '512')
+app.commandLine.appendSwitch('renderer-process-limit', '1')
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128 --optimize-for-size')
+app.commandLine.appendSwitch('enable-features', CHROMIUM_MEMORY_FEATURES.join(','))
+
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
@@ -179,6 +206,7 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
     },
   })
   win.removeMenu()

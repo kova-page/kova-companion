@@ -58,13 +58,22 @@ async function buildApp() {
 
   const targets = [
     {
+      entryPoints: [path.join(srcDir, 'index.ts')],
+      outfile: path.join(outDir, 'index.js'),
+      bundle: false,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      logLevel: 'info',
+    },
+    {
       ...common,
       entryPoints: [path.join(srcDir, 'main.ts')],
       outfile: path.join(outDir, 'main.js'),
       platform: 'node',
       format: 'cjs',
       target: 'node22',
-      external: ['electron', 'electron-updater'],
+      external: ['electron', 'electron-updater', 'v8-compile-cache'],
     },
     {
       ...common,

@@ -135,6 +135,7 @@ function boot(tag: string) {
       whenReady: () => new Promise(noop),
       getVersion: () => '0.0.0-test',
       isPackaged: false,
+      commandLine: { appendSwitch: noop },
     },
     ipcMain: { handle: (ch: string, fn: (_e: unknown, ...args: unknown[]) => unknown) => (handlers[ch] = fn), on: noop },
     globalShortcut: { register: () => true, unregisterAll: noop, isRegistered: () => true },

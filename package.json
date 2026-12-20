@@ -9,7 +9,7 @@
     "type": "git",
     "url": "https://github.com/kova-page/kova-companion.git"
   },
-  "main": "out/main.js",
+  "main": "out/index.js",
   "engines": {
     "node": ">=22"
   },
@@ -26,7 +26,8 @@
     "release:publish-only": "node scripts/fetch-ffmpeg.js --check && npm run build:prod && electron-builder --win --publish always"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "v8-compile-cache": "^2.4.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

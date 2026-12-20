@@ -146,6 +146,7 @@
     {
       "files": [
         "scripts/**/*.js",
+        "src/index.ts",
         "src/main.ts",
         "src/preload.ts",
         "src/core/**/*.ts"
