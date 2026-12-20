@@ -15,7 +15,7 @@ $prevProgress = $ProgressPreference
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = 'pyvnoaim/kova-companion'
+$repo = 'kova-page/kova-companion'
 $installer = $null
 
 # Built from char codes so this file stays pure ASCII - PowerShell 5.1 reads
