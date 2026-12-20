@@ -1,13 +1,37 @@
-// HUD editor: drag/resize KovaaK's HUD windows on a virtual screen with the snap
-// guides the in-game editor lacks (center lines, edge alignment, equal-spacing
-// bars, multi-select align/distribute, keyboard nudge). Reads the layout from
-// state.active.ui (UI.json) and saves via hud:save under the closed-game rule.
-// Shares the global scope with renderer.js ($, esc, toast, current, refresh).
+import type { Resolution } from '../shared/types'
+import { $, appConfirm, appCtx, esc, toast } from './shared'
 
-// Approximate unscaled window sizes in game units (1080p px). The game stores
-// only position + scale, so sizes are estimates - the corner handle on a
-// selected box lets the user calibrate the real size, persisted locally.
-const HUD_SIZES = {
+interface Size {
+  w: number
+  h: number
+}
+
+interface HudItem {
+  name: string
+  x: number
+  y: number
+  scale: number | null
+  hadScaleEntry: boolean
+}
+
+interface GapBar {
+  axis: 'x' | 'y'
+  from: number
+  to: number
+  at: number
+  label: number
+}
+
+interface SnapCandidate {
+  at: number
+  line?: number
+  center?: boolean
+  bars?: GapBar[]
+}
+
+type Guide = { kind: 'line'; axis: 'v' | 'h'; at: number; center: boolean } | ({ kind: 'bar' } & GapBar)
+
+const HUD_SIZES: Record<string, Size> = {
   SessionStats: { w: 380, h: 220 },
   ScenarioTitle: { w: 220, h: 34 },
   SensitivityRandomizer: { w: 220, h: 60 },
@@ -18,93 +42,105 @@ const HUD_SIZES = {
   AdaptiveSettings: { w: 250, h: 80 },
   ScoreProgressBar: { w: 300, h: 40 },
 }
-const HUD_DEFAULT_SIZE = { w: 160, h: 48 }
-const SNAP_PX = 6 // snap threshold in canvas px
+const HUD_DEFAULT_SIZE: Size = { w: 160, h: 48 }
+const SNAP_PX = 6
 
-const hudSizeOverrides = JSON.parse(localStorage.getItem('hudSizeOverrides') || '{}')
-function saveSizeOverride(name, w, h) {
+const hudSizeOverrides: Record<string, Size> = JSON.parse(localStorage.getItem('hudSizeOverrides') || '{}') as Record<
+  string,
+  Size
+>
+function saveSizeOverride(name: string, w: number, h: number): void {
   hudSizeOverrides[name] = { w: Math.round(w), h: Math.round(h) }
   localStorage.setItem('hudSizeOverrides', JSON.stringify(hudSizeOverrides))
 }
 
-const hud = {
-  items: [], // {name, x, y, scale, hadScaleEntry}
+export const hud: {
+  items: HudItem[]
+  res: Resolution
+  factor: number
+  selection: Set<HudItem>
+  dirty: boolean
+  history: string[]
+  histIdx: number
+} = {
+  items: [],
   res: { x: 1920, y: 1080 },
-  factor: 1, // canvas px per game unit
+  factor: 1,
   selection: new Set(),
   dirty: false,
-  history: [], // snapshots; [0] is the saved layout at open
+  history: [],
   histIdx: -1,
 }
 
-// ---- undo / redo ---------------------------------------------------------------
-function hudSnapshot() {
+function hudSnapshot(): string {
   return JSON.stringify(hud.items)
 }
-function hudCommit() {
+
+function hudCommit(): void {
   const snap = hudSnapshot()
-  if (hud.history[hud.histIdx] === snap) return // mutation was a no-op
+  if (hud.history[hud.histIdx] === snap) return
   hud.history = hud.history.slice(0, hud.histIdx + 1)
   hud.history.push(snap)
   hud.histIdx++
   hud.dirty = snap !== hud.history[0]
   hudHistoryUi()
 }
-function hudRestore(idx) {
+
+function hudRestore(idx: number): void {
   hud.histIdx = idx
-  hud.items = JSON.parse(hud.history[idx])
-  // selection entries point at replaced objects - remap them by window name
+  hud.items = JSON.parse(hud.history[idx]) as HudItem[]
   const byName = new Map(hud.items.map((i) => [i.name, i]))
-  hud.selection = new Set([...hud.selection].map((i) => byName.get(i.name)).filter(Boolean))
+  hud.selection = new Set([...hud.selection].map((i) => byName.get(i.name)).filter((x): x is HudItem => Boolean(x)))
   hud.dirty = hud.history[idx] !== hud.history[0]
   hudRender()
   hudRenderInspector()
   hudHistoryUi()
 }
-// A nudge burst commits on a delay - land it before jumping through history,
-// or an undo inside the delay window would skip the nudge entirely.
-function flushNudgeCommit() {
+
+let nudgeCommitT: ReturnType<typeof setTimeout> | null = null
+function flushNudgeCommit(): void {
   if (!nudgeCommitT) return
   clearTimeout(nudgeCommitT)
   nudgeCommitT = null
   hudCommit()
 }
-function hudUndo() {
+function hudUndo(): void {
   flushNudgeCommit()
   if (hud.histIdx > 0) hudRestore(hud.histIdx - 1)
 }
-function hudRedo() {
+function hudRedo(): void {
   flushNudgeCommit()
   if (hud.histIdx < hud.history.length - 1) hudRestore(hud.histIdx + 1)
 }
-function hudHistoryUi() {
-  $('#hud-undo').disabled = hud.histIdx <= 0
-  $('#hud-redo').disabled = hud.histIdx >= hud.history.length - 1
-  $('#hud-reset').disabled = hud.histIdx === 0
+function hudHistoryUi(): void {
+  $<HTMLButtonElement>('#hud-undo').disabled = hud.histIdx <= 0
+  $<HTMLButtonElement>('#hud-redo').disabled = hud.histIdx >= hud.history.length - 1
+  $<HTMLButtonElement>('#hud-reset').disabled = hud.histIdx === 0
 }
 
-const selOnly = () => (hud.selection.size === 1 ? [...hud.selection][0] : null)
+const selOnly = (): HudItem | null => (hud.selection.size === 1 ? [...hud.selection][0] : null)
 
-function hudSizeOf(item) {
+function hudSizeOf(item: HudItem): Size {
   const base = hudSizeOverrides[item.name] || HUD_SIZES[item.name] || HUD_DEFAULT_SIZE
   const s = item.scale ?? 1
   return { w: base.w * s, h: base.h * s }
 }
 
-// Set when the game's UI.json couldn't be read: the editor would show nothing,
-// and saving that would overwrite the player's layout with an empty one.
 let hudParseFailed = false
-function hudParse(raw) {
-  let obj
+function hudParse(raw: string | null | undefined): HudItem[] {
+  let obj: {
+    windowPositionSettings?: { windowName: string; position?: { x?: number; y?: number } }[]
+    windowScaleSettings?: { windowName: string; scale: number }[]
+  }
   hudParseFailed = false
   try {
-    obj = JSON.parse(String(raw || '').replace(/^﻿/, ''))
+    obj = JSON.parse(String(raw || '').replace(/^\uFEFF/, '')) as typeof obj
   } catch {
     hudParseFailed = !!String(raw || '').trim()
     obj = {}
   }
   const scales = new Map((obj.windowScaleSettings || []).map((e) => [e.windowName, e.scale]))
-  const items = (obj.windowPositionSettings || []).map((e) => ({
+  const items: HudItem[] = (obj.windowPositionSettings || []).map((e) => ({
     name: e.windowName,
     x: e.position?.x ?? 0,
     y: e.position?.y ?? 0,
@@ -112,12 +148,11 @@ function hudParse(raw) {
     hadScaleEntry: scales.has(e.windowName),
   }))
   for (const [name, scale] of scales)
-    if (!items.some((i) => i.name === name))
-      items.push({ name, x: 20, y: 20, scale, hadScaleEntry: true })
+    if (!items.some((i) => i.name === name)) items.push({ name, x: 20, y: 20, scale, hadScaleEntry: true })
   return items
 }
 
-function hudSerialize() {
+function hudSerialize(): string {
   const obj = {
     windowPositionSettings: hud.items.map((i) => ({
       windowName: i.name,
@@ -130,8 +165,7 @@ function hudSerialize() {
   return JSON.stringify(obj, null, '\t')
 }
 
-// ---- rendering ----------------------------------------------------------------
-function hudRender() {
+function hudRender(): void {
   const canvas = $('#hud-canvas')
   canvas.querySelectorAll('.hud-box').forEach((el) => el.remove())
   for (const item of hud.items) {
@@ -144,11 +178,11 @@ function hudRender() {
     el.style.top = `${item.y * hud.factor}px`
     el.style.width = `${size.w * hud.factor}px`
     el.style.height = `${size.h * hud.factor}px`
-    el.title = item.name // the label clips on small windows
+    el.title = item.name
     el.innerHTML = `<span>${esc(item.name)}</span>${selected && hud.selection.size === 1 ? '<div class="hud-resize"></div>' : ''}`
     el.addEventListener('pointerdown', (e) => {
-      if (e.target.classList.contains('hud-resize')) hudStartResize(item, el, e)
-      else hudStartDrag(item, el, e)
+      if ((e.target as Element | null)?.classList.contains('hud-resize')) hudStartResize(item, el, e)
+      else hudStartDrag(item, e)
     })
     const rz = el.querySelector('.hud-resize')
     if (rz)
@@ -163,7 +197,7 @@ function hudRender() {
   hudRenderInspector()
 }
 
-function hudRenderInspector() {
+function hudRenderInspector(): void {
   const single = $('#hud-inspector')
   const multi = $('#hud-align')
   const item = selOnly()
@@ -172,24 +206,22 @@ function hudRenderInspector() {
   if (item) {
     $('#hud-sel-name').textContent = item.name
     $('#hud-sel-pos').textContent = `x ${Math.round(item.x)} · y ${Math.round(item.y)}`
-    $('#hud-sel-scale').value = item.scale ?? 1
+    $<HTMLInputElement>('#hud-sel-scale').value = String(item.scale ?? 1)
     $('#hud-sel-scale-val').textContent = `${(item.scale ?? 1).toFixed(2)}×`
   }
-  if (hud.selection.size >= 2)
-    $('#hud-align-count').textContent = `(${hud.selection.size} selected)`
+  if (hud.selection.size >= 2) $('#hud-align-count').textContent = `(${hud.selection.size} selected)`
 }
 
-// ---- snapping -----------------------------------------------------------------
-function hudSnap(item, gx, gy) {
+function hudSnap(item: HudItem, gx: number, gy: number): { x: number; y: number } {
   const size = hudSizeOf(item)
   const others = hud.items.filter((o) => o !== item && !hud.selection.has(o))
 
-  const candX = [
+  const candX: SnapCandidate[] = [
     { at: hud.res.x / 2 - size.w / 2, line: hud.res.x / 2, center: true },
     { at: 0, line: 0 },
     { at: hud.res.x - size.w, line: hud.res.x },
   ]
-  const candY = [
+  const candY: SnapCandidate[] = [
     { at: hud.res.y / 2 - size.h / 2, line: hud.res.y / 2, center: true },
     { at: 0, line: 0 },
     { at: hud.res.y - size.h, line: hud.res.y },
@@ -208,9 +240,7 @@ function hudSnap(item, gx, gy) {
     )
   }
 
-  const row = others
-    .filter((o) => o.y < gy + size.h && gy < o.y + hudSizeOf(o).h)
-    .sort((a, b) => a.x - b.x)
+  const row = others.filter((o) => o.y < gy + size.h && gy < o.y + hudSizeOf(o).h).sort((a, b) => a.x - b.x)
   for (let a = 0; a < row.length; a++) {
     for (let b = a + 1; b < row.length; b++) {
       const A = row[a]
@@ -249,9 +279,7 @@ function hudSnap(item, gx, gy) {
       }
     }
   }
-  const col = others
-    .filter((o) => o.x < gx + size.w && gx < o.x + hudSizeOf(o).w)
-    .sort((a, b) => a.y - b.y)
+  const col = others.filter((o) => o.x < gx + size.w && gx < o.x + hudSizeOf(o).w).sort((a, b) => a.y - b.y)
   for (let a = 0; a < col.length; a++) {
     for (let b = a + 1; b < col.length; b++) {
       const A = col[a]
@@ -292,22 +320,22 @@ function hudSnap(item, gx, gy) {
   }
 
   const thr = SNAP_PX / hud.factor
-  const guides = []
-  const pickAxis = (cands, want, axisIsX) => {
+  const guides: Guide[] = []
+  const pickAxis = (cands: SnapCandidate[], want: number, axisIsX: boolean) => {
     let best = thr
     let val = want
-    let win = null
+    let winner: SnapCandidate | null = null
     for (const c of cands) {
       const d = Math.abs(want - c.at)
       if (d < best) {
         best = d
         val = c.at
-        win = c
+        winner = c
       }
     }
-    if (win?.line != null)
-      guides.push({ kind: 'line', axis: axisIsX ? 'v' : 'h', at: win.line, center: !!win.center })
-    if (win?.bars) guides.push(...win.bars.map((b) => ({ kind: 'bar', ...b })))
+    if (winner?.line != null)
+      guides.push({ kind: 'line', axis: axisIsX ? 'v' : 'h', at: winner.line, center: !!winner.center })
+    if (winner?.bars) guides.push(...winner.bars.map((b) => ({ kind: 'bar' as const, ...b })))
     return val
   }
   const x = pickAxis(candX, gx, true)
@@ -316,7 +344,7 @@ function hudSnap(item, gx, gy) {
   return { x, y }
 }
 
-function hudShowGuides(guides) {
+function hudShowGuides(guides: Guide[]): void {
   const canvas = $('#hud-canvas')
   canvas.querySelectorAll('.hud-guide, .hud-gap').forEach((el) => el.remove())
   for (const g of guides) {
@@ -346,8 +374,7 @@ function hudShowGuides(guides) {
   }
 }
 
-// ---- interaction --------------------------------------------------------------
-function clampItem(item, x, y) {
+function clampItem(item: HudItem, x: number, y: number): { x: number; y: number } {
   const size = hudSizeOf(item)
   return {
     x: Math.max(0, Math.min(hud.res.x - size.w, x)),
@@ -355,10 +382,9 @@ function clampItem(item, x, y) {
   }
 }
 
-function hudStartDrag(item, el, e) {
+function hudStartDrag(item: HudItem, e: PointerEvent): void {
   e.preventDefault()
   if (e.shiftKey) {
-    // shift-click toggles membership, no drag
     if (hud.selection.has(item)) hud.selection.delete(item)
     else hud.selection.add(item)
     hudRender()
@@ -372,17 +398,14 @@ function hudStartDrag(item, el, e) {
   const startX = e.clientX
   const startY = e.clientY
 
-  const move = (ev) => {
+  const move = (ev: PointerEvent) => {
     const dx = (ev.clientX - startX) / hud.factor
     const dy = (ev.clientY - startY) / hud.factor
-    // snap is driven by the grabbed item; the rest follow its delta
-    const lead = starts.find((s) => s.m === item)
+    const lead = starts.find((s) => s.m === item)!
     const want = clampItem(item, lead.x + dx, lead.y + dy)
     const snapped = hudSnap(item, want.x, want.y)
     let adx = snapped.x - lead.x
     let ady = snapped.y - lead.y
-    // clamp the shared delta, not each item: per-item clamping squashes a
-    // group against a screen edge while the lead keeps moving
     for (const s of starts) {
       const p = clampItem(s.m, s.x + adx, s.y + ady)
       adx = p.x - s.x
@@ -394,7 +417,7 @@ function hudStartDrag(item, el, e) {
     }
     hud.dirty = true
     for (const s of starts) {
-      const boxEl = $('#hud-canvas').querySelector(`.hud-box[data-name="${CSS.escape(s.m.name)}"]`)
+      const boxEl = $('#hud-canvas').querySelector<HTMLElement>(`.hud-box[data-name="${CSS.escape(s.m.name)}"]`)
       if (boxEl) {
         boxEl.style.left = `${s.m.x * hud.factor}px`
         boxEl.style.top = `${s.m.y * hud.factor}px`
@@ -412,27 +435,25 @@ function hudStartDrag(item, el, e) {
   window.addEventListener('pointerup', up)
 }
 
-// Corner-drag calibration: adjusts the window's UNSCALED base size (persisted
-// app-side), so snapping/centering math matches the real on-screen window.
-function hudStartResize(item, el, e) {
+function hudStartResize(item: HudItem, el: HTMLElement, e: PointerEvent): void {
   e.preventDefault()
   e.stopPropagation()
   const startX = e.clientX
   const startY = e.clientY
   const size = hudSizeOf(item)
-  const move = (ev) => {
+  const move = (ev: PointerEvent) => {
     const w = Math.max(12, size.w + (ev.clientX - startX) / hud.factor)
     const h = Math.max(8, size.h + (ev.clientY - startY) / hud.factor)
     el.style.width = `${w * hud.factor}px`
     el.style.height = `${h * hud.factor}px`
-    el.dataset.w = w
-    el.dataset.h = h
+    el.dataset.w = String(w)
+    el.dataset.h = String(h)
   }
-  const up = (ev) => {
+  const up = () => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
-    const w = parseFloat(el.dataset.w || size.w)
-    const h = parseFloat(el.dataset.h || size.h)
+    const w = parseFloat(el.dataset.w || String(size.w))
+    const h = parseFloat(el.dataset.h || String(size.h))
     const s = item.scale ?? 1
     saveSizeOverride(item.name, w / s, h / s)
     toast(`${esc(item.name)} calibrated.`)
@@ -442,10 +463,7 @@ function hudStartResize(item, el, e) {
   window.addEventListener('pointerup', up)
 }
 
-// A held arrow key repeats ~30/s - collapse the burst into ONE history entry
-// (committed shortly after the last press) or undo unwinds pixel by pixel.
-let nudgeCommitT = null
-function hudNudge(dx, dy) {
+function hudNudge(dx: number, dy: number): void {
   if (!hud.selection.size) return
   for (const item of hud.selection) {
     const p = clampItem(item, item.x + dx, item.y + dy)
@@ -454,12 +472,11 @@ function hudNudge(dx, dy) {
   }
   hud.dirty = true
   hudRender()
-  clearTimeout(nudgeCommitT)
+  if (nudgeCommitT) clearTimeout(nudgeCommitT)
   nudgeCommitT = setTimeout(hudCommit, 400)
 }
 
-// ---- align / distribute -------------------------------------------------------
-function hudAlign(mode) {
+function hudAlign(mode: string): void {
   const sel = [...hud.selection]
   if (sel.length < 2) return
   const boxes = sel.map((m) => ({ m, s: hudSizeOf(m) }))
@@ -495,13 +512,9 @@ function hudAlign(mode) {
       cursor += b.s.h + gap
     }
   }
-  // space-evenly across the whole screen: equal gaps between windows AND to
-  // both screen edges (distribute keeps the outermost windows pinned instead)
   if (mode === 'evenh') {
     boxes.sort((a, b) => a.m.x - b.m.x)
     const used = boxes.reduce((n, b) => n + b.s.w, 0)
-    // gap floors at 0: windows wider than the screen pack from the left edge
-    // instead of being pushed off-screen by a negative gap
     const gap = Math.max(0, (hud.res.x - used) / (boxes.length + 1))
     let cursor = gap
     for (const b of boxes) {
@@ -528,9 +541,8 @@ function hudAlign(mode) {
   hudCommit()
 }
 
-/* exported hudOpen, hudLeave -- called by the sidebar in renderer.js */
-// ---- open/close/save ----------------------------------------------------------
-function hudOpen() {
+export function hudOpen(): void {
+  const current = appCtx.current
   if (!current?.install) return
   hud.res = current.resolution || { x: 1920, y: 1080 }
   hud.items = hudParse(current.active?.ui)
@@ -538,8 +550,6 @@ function hudOpen() {
   hud.dirty = false
   hud.history = [hudSnapshot()]
   hud.histIdx = 0
-  // A layout saved at a bigger resolution leaves windows past the edge, where
-  // they can't be seen or grabbed. Pull them in as one undoable step.
   const off = hud.items.filter((i) => {
     const c = clampItem(i, i.x, i.y)
     return c.x !== i.x || c.y !== i.y
@@ -547,7 +557,7 @@ function hudOpen() {
   for (const i of off) Object.assign(i, clampItem(i, i.x, i.y))
   if (off.length) hudCommit()
   hudHistoryUi()
-  $('#hud-save').disabled = hudParseFailed
+  $<HTMLButtonElement>('#hud-save').disabled = hudParseFailed
   $('#content').classList.add('hidden')
   $('#hud-view').classList.remove('hidden')
   $('#hud-hint').textContent = `${hud.res.x}×${hud.res.y}`
@@ -559,118 +569,121 @@ function hudOpen() {
   canvas.style.width = `${width}px`
   canvas.style.height = `${hud.res.y * hud.factor}px`
   hudRender()
-  if (hudParseFailed) toast("Couldn't read your UI.json, so there's nothing to edit and Save is off.", 'err', 8000)
+  if (hudParseFailed)
+    toast("Couldn't read your UI.json, so there's nothing to edit and Save is off.", 'err', 8000)
   else if (off.length)
-    toast(`${off.length === 1 ? '1 window was' : `${off.length} windows were`} off-screen at ${hud.res.x}×${hud.res.y} - moved into view. Undo to put ${off.length === 1 ? 'it' : 'them'} back.`, 'warn', 8000)
+    toast(
+      `${off.length === 1 ? '1 window was' : `${off.length} windows were`} off-screen at ${hud.res.x}×${hud.res.y} - moved into view. Undo to put ${off.length === 1 ? 'it' : 'them'} back.`,
+      'warn',
+      8000
+    )
 }
 
-function hudClose() {
+function hudClose(): void {
   $('#hud-view').classList.add('hidden')
-  setView('presets')
-  refresh()
+  appCtx.setView('presets')
+  appCtx.refresh()
 }
 
-// Leaving the editor through the sidebar. Resolves false when the user keeps
-// their unsaved edits, so the nav stays put.
-async function hudLeave() {
+export async function hudLeave(): Promise<boolean> {
   if (hud.dirty && !(await appConfirm('Discard your HUD changes?', { okLabel: 'Discard', danger: true })))
     return false
   $('#hud-view').classList.add('hidden')
   return true
 }
-$('#hud-undo').addEventListener('click', hudUndo)
-$('#hud-redo').addEventListener('click', hudRedo)
-$('#hud-reset').addEventListener('click', () => {
-  flushNudgeCommit()
-  hudRestore(0) // back to the saved layout (redoable)
-})
-$('#hud-save').addEventListener('click', async (e) => {
-  const btn = e.currentTarget
-  btn.disabled = true
-  let status
-  try {
-    ;({ status } = await window.kova.hudSave(hudSerialize()))
-  } catch {
-    status = 'error'
-  } finally {
-    btn.disabled = false
-  }
-  if (status === 'invalid') return toast("Couldn't save that layout - nothing was written.", 'err')
-  if (status === 'error') return toast("Couldn't write UI.json - is KovaaK's still installed there?", 'err')
-  hudClose()
-  toast(
-    status === 'queued'
-      ? "HUD saved. Applies when you quit KovaaK's."
-      : 'HUD saved. Live on next launch.',
-    status === 'queued' ? 'warn' : ''
+
+export function initHud(): void {
+  $('#hud-undo').addEventListener('click', hudUndo)
+  $('#hud-redo').addEventListener('click', hudRedo)
+  $('#hud-reset').addEventListener('click', () => {
+    flushNudgeCommit()
+    hudRestore(0)
+  })
+  $('#hud-save').addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement
+    btn.disabled = true
+    let status: 'applied' | 'queued' | 'invalid' | 'error'
+    try {
+      ;({ status } = await window.kova.hudSave(hudSerialize()))
+    } catch {
+      status = 'error'
+    } finally {
+      btn.disabled = false
+    }
+    if (status === 'invalid') return toast("Couldn't save that layout - nothing was written.", 'err')
+    if (status === 'error') return toast("Couldn't write UI.json - is KovaaK's still installed there?", 'err')
+    hudClose()
+    toast(
+      status === 'queued' ? "HUD saved. Applies when you quit KovaaK's." : 'HUD saved. Live on next launch.',
+      status === 'queued' ? 'warn' : ''
+    )
+  })
+  $('#hud-sel-scale').addEventListener('input', (e) => {
+    const item = selOnly()
+    if (!item) return
+    const input = e.target as HTMLInputElement
+    let v = parseFloat(input.value)
+    if (Math.abs(v - 1) < 0.015) {
+      v = 1
+      input.value = '1'
+    }
+    item.scale = v
+    hud.dirty = true
+    hudRender()
+  })
+  $('#hud-sel-scale').addEventListener('change', hudCommit)
+  $('#hud-center-h').addEventListener('click', () => {
+    const item = selOnly()
+    if (!item) return
+    item.x = Math.round((hud.res.x / 2 - hudSizeOf(item).w / 2) * 2) / 2
+    hud.dirty = true
+    hudRender()
+    hudCommit()
+  })
+  $('#hud-center-v').addEventListener('click', () => {
+    const item = selOnly()
+    if (!item) return
+    item.y = Math.round((hud.res.y / 2 - hudSizeOf(item).h / 2) * 2) / 2
+    hud.dirty = true
+    hudRender()
+    hudCommit()
+  })
+  document.querySelectorAll<HTMLElement>('#hud-align [data-align]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (b.dataset.align) hudAlign(b.dataset.align)
+    })
   )
-})
-$('#hud-sel-scale').addEventListener('input', (e) => {
-  const item = selOnly()
-  if (!item) return
-  // magnetic detent at 1.00 - the track is narrower than its 175 steps, so a
-  // drag can land on 0.99/1.01 with no pixel that yields exactly 1
-  let v = parseFloat(e.target.value)
-  if (Math.abs(v - 1) < 0.015) {
-    v = 1
-    e.target.value = '1'
-  }
-  item.scale = v
-  hud.dirty = true
-  hudRender()
-})
-// one history entry per slider release, not per tick
-$('#hud-sel-scale').addEventListener('change', hudCommit)
-$('#hud-center-h').addEventListener('click', () => {
-  const item = selOnly()
-  if (!item) return
-  item.x = Math.round((hud.res.x / 2 - hudSizeOf(item).w / 2) * 2) / 2
-  hud.dirty = true
-  hudRender()
-  hudCommit()
-})
-$('#hud-center-v').addEventListener('click', () => {
-  const item = selOnly()
-  if (!item) return
-  item.y = Math.round((hud.res.y / 2 - hudSizeOf(item).h / 2) * 2) / 2
-  hud.dirty = true
-  hudRender()
-  hudCommit()
-})
-document.querySelectorAll('#hud-align [data-align]').forEach((b) =>
-  b.addEventListener('click', () => hudAlign(b.dataset.align))
-)
-window.addEventListener('keydown', (e) => {
-  if ($('#hud-view').classList.contains('hidden')) return
-  // the scale slider and other inputs keep their own keys
-  if (e.target.closest?.('input, textarea, select')) return
-  if (e.key === 'Escape' && hud.selection.size) {
-    hud.selection = new Set()
-    return hudRender()
-  }
-  if (e.ctrlKey && e.key.toLowerCase() === 'a') {
-    e.preventDefault()
-    hud.selection = new Set(hud.items)
-    return hudRender()
-  }
-  if (e.ctrlKey && e.key.toLowerCase() === 'z') {
-    e.preventDefault()
-    return e.shiftKey ? hudRedo() : hudUndo()
-  }
-  if (e.ctrlKey && e.key.toLowerCase() === 'y') {
-    e.preventDefault()
-    return hudRedo()
-  }
-  if (!hud.selection.size) return
-  const step = e.shiftKey ? 10 : 1
-  const map = {
-    ArrowLeft: [-step, 0],
-    ArrowRight: [step, 0],
-    ArrowUp: [0, -step],
-    ArrowDown: [0, step],
-  }
-  if (map[e.key]) {
-    e.preventDefault()
-    hudNudge(...map[e.key])
-  }
-})
+  window.addEventListener('keydown', (e) => {
+    if ($('#hud-view').classList.contains('hidden')) return
+    if ((e.target as Element | null)?.closest?.('input, textarea, select')) return
+    if (e.key === 'Escape' && hud.selection.size) {
+      hud.selection = new Set()
+      return hudRender()
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      hud.selection = new Set(hud.items)
+      return hudRender()
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      return e.shiftKey ? hudRedo() : hudUndo()
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'y') {
+      e.preventDefault()
+      return hudRedo()
+    }
+    if (!hud.selection.size) return
+    const step = e.shiftKey ? 10 : 1
+    const map: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    }
+    if (map[e.key]) {
+      e.preventDefault()
+      hudNudge(...map[e.key])
+    }
+  })
+}

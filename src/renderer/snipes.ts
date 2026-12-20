@@ -1,19 +1,18 @@
-// Snipes: every snipe alert so far (a followed player beat your best), newest
-// first, so one you missed in a toast isn't gone. The log lives in main
-// (snipes.json); Play jumps into the scenario like the toast's button. A snipe
-// your local best has since beaten reads "Sniped back" and its Play goes quiet.
-/* exported renderSnipes */
+import { $, appCtx, clock, dayLabel, emptyState, esc, fmt, keyOf, toast } from './shared'
+import { renderKova } from './kova'
 
-async function renderSnipes() {
+export async function renderSnipes(): Promise<void> {
   const el = $('#snipes-view')
   const res = await window.kova.snipesList()
   const head = `<div class="page-head"><div class="page-title"><h1>Snipes</h1>
     <p class="lead">Every time someone you follow beat your best.</p></div></div>`
   if (!res.signedIn) {
-    el.innerHTML = head + emptyState('idle', 'Sign in with kova', 'Snipes come from the players you follow on kova.', '<button class="solid sn-signin">Sign in</button>')
+    el.innerHTML =
+      head +
+      emptyState('idle', 'Sign in with kova', 'Snipes come from the players you follow on kova.', '<button class="solid sn-signin">Sign in</button>')
     return
   }
-  const off = res.alertsOn ? '' : '<p class="pg-note">Snipe alerts are off in Settings, so new ones aren\'t logged.</p>'
+  const off = res.alertsOn ? '' : "<p class=\"pg-note\">Snipe alerts are off in Settings, so new ones aren't logged.</p>"
   if (!res.snipes.length) {
     el.innerHTML =
       head +
@@ -39,15 +38,17 @@ async function renderSnipes() {
   el.innerHTML = `${head}${off}<div class="pg-list">${rows}</div>`
 }
 
-$('#snipes-view').addEventListener('click', async (e) => {
-  const b = e.target.closest('button')
-  if (!b) return
-  if (b.classList.contains('sn-play')) return window.kova.snipesPlay(b.dataset.id)
-  if (b.classList.contains('sn-settings')) return showView('settings')
-  if (b.classList.contains('sn-signin')) {
-    const res = await window.kova.kovaSignIn()
-    if (!res.ok) toast(esc(res.error), 'err')
-    renderKova()
-    return renderSnipes()
-  }
-})
+export function initSnipes(): void {
+  $('#snipes-view').addEventListener('click', async (e) => {
+    const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null
+    if (!b) return
+    if (b.classList.contains('sn-play') && b.dataset.id) return window.kova.snipesPlay(b.dataset.id)
+    if (b.classList.contains('sn-settings')) return appCtx.showView('settings')
+    if (b.classList.contains('sn-signin')) {
+      const res = await window.kova.kovaSignIn()
+      if (!res.ok) toast(esc(res.error), 'err')
+      renderKova()
+      return renderSnipes()
+    }
+  })
+}

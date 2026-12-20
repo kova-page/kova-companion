@@ -1,54 +1,44 @@
-// Rank progress: the page, rank-up odds, the rank-up session, the Kovi pop-up.
-// A classic <script> sharing one global scope with renderer.js and hud.js
-// (see index.html for the load order); helpers like $, esc, toast and fmt
-// come from renderer.js.
-/* exported renderProgress */
+import type { ProgressRow, ScenarioChart } from '../shared/types'
+import { $, appCtx, clock, dayLabel, emptyState, esc, fmt, keyOf, MONTHS, rankMark, shortScenario, toast } from './shared'
+import { renderKova } from './kova'
 
-// ---- rank progress ----------------------------------------------------------------
-// kova's benchmark playlist with your local runs on top (main.js loadProgress).
-// Everything shown that came from kova or from a scenario name is escaped.
-let progressOpts = {} // { source, difficulty } the user picked; empty = profile default
-let progressDetail = null // { name, days } while a scenario's score graph is open
-const RUNS_EACH = 3 // keep in step with main.js: runs per scenario in a session
+let progressOpts: { source?: string; difficulty?: string } = {}
+let progressDetail: { name: string; days: number | null } | null = null
+const RUNS_EACH = 3
 
-function oddsText(r) {
-  // past the last rank this difficulty has: the row's right side says so
-  if (!r.next) return { text: '', good: false }
-  // no estimate yet (under 5 runs): the list says so once, not on every row
-  if (r.odds == null) return { text: '', good: false }
+function oddsText(r: ProgressRow): { text: string; good: boolean } {
+  if (!r.next || r.odds == null) return { text: '', good: false }
   if (r.odds >= 0.5) return { text: `Likely to reach ${r.next.name}`, good: true }
   const inN = Math.round(1 / r.odds)
   if (inN > 50) return { text: `${r.next.name} needs more practice`, good: false }
   return { text: `1 in ${inN} runs reach ${r.next.name}`, good: inN <= 12 }
 }
 
-// ---- score graph: one scenario's runs, your best, the rank lines -------------------
 const GRAPH_W = 760
 const GRAPH_H = 260
-const RANGES = [
+const RANGES: readonly [number | null, string][] = [
   [30, '30 days'],
   [90, '90 days'],
   [null, 'All'],
 ]
 
-// A round step for ~4 gridlines over `span` (1, 2, 2.5 or 5 times a power of ten).
-function niceStep(span) {
+function niceStep(span: number): number {
   const raw = span / 4
   const p = 10 ** Math.floor(Math.log10(raw))
-  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw)
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? 10 * p
 }
-// A smooth path through points that never overshoots them (monotone cubic,
-// Fritsch-Carlson): your best only goes up, so the curve can't dip or bulge past
-// a PB the way a plain spline would.
-function smoothPath(pts) {
+
+function smoothPath(pts: [number, number][]): string {
   if (pts.length < 2) return pts.length ? `M${pts[0][0]},${pts[0][1]}` : ''
   const n = pts.length
-  const d = []
+  const d: number[] = []
   for (let i = 0; i < n - 1; i++) {
     const dx = pts[i + 1][0] - pts[i][0]
     d.push(dx ? (pts[i + 1][1] - pts[i][1]) / dx : 0)
   }
-  const m = pts.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2))
+  const m = pts.map((_, i) =>
+    i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2
+  )
   for (let i = 0; i < n - 1; i++) {
     if (!d[i]) {
       m[i] = m[i + 1] = 0
@@ -69,31 +59,31 @@ function smoothPath(pts) {
   }
   return path
 }
-const shortDate = (ts) => `${new Date(ts).getDate()} ${MONTHS[new Date(ts).getMonth()]}`
 
-function graphSvg(c) {
-  const L = 44 // left gutter for the score labels
+const shortDate = (ts: number): string => `${new Date(ts).getDate()} ${MONTHS[new Date(ts).getMonth()]}`
+
+function graphSvg(c: ScenarioChart): string {
+  const L = 44
   const R = GRAPH_W - 4
   const T = 8
-  const B = GRAPH_H - 26 // bottom gutter for the dates
-  const X = (x) => (L + x * (R - L)).toFixed(1)
-  const Y = (y) => (B - y * (B - T)).toFixed(1)
-  const yOf = (v) => (v - c.lo) / (c.hi - c.lo)
-  const color = (l) => esc(l.color || '#71717a')
+  const B = GRAPH_H - 26
+  const lo = c.lo ?? 0
+  const hi = c.hi ?? 1
+  const X = (x: number) => (L + x * (R - L)).toFixed(1)
+  const Y = (y: number) => (B - y * (B - T)).toFixed(1)
+  const yOf = (v: number) => (v - lo) / (hi - lo)
+  const color = (l: { color: string | null }) => esc(l.color || '#71717a')
 
-  // score gridlines
-  const step = niceStep(c.hi - c.lo)
+  const step = niceStep(hi - lo)
   let grid = ''
-  for (let v = Math.ceil(c.lo / step) * step; v <= c.hi; v += step)
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)
     grid += `<line x1="${L}" x2="${R}" y1="${Y(yOf(v))}" y2="${Y(yOf(v))}" class="pg-grid"/>
       <text x="${L - 8}" y="${Number(Y(yOf(v))) + 4}" class="pg-axis" text-anchor="end">${esc(fmt(v))}</text>`
-  // dates along the bottom
   let dates = ''
   for (let i = 0; i <= 3; i++) {
     const ts = c.from + ((c.to - c.from) * i) / 3
     dates += `<text x="${X(i / 3)}" y="${GRAPH_H - 6}" class="pg-axis" text-anchor="${['start', 'middle', 'middle', 'end'][i]}">${i === 3 ? 'Today' : esc(shortDate(ts))}</text>`
   }
-  // each rank tints the band up to the next one
   const bands = c.lines
     .map((l, i) => {
       const top = Math.min(1, c.lines[i + 1]?.y ?? 1)
@@ -103,27 +93,32 @@ function graphSvg(c) {
     })
     .join('')
   const labels = c.lines
-    .map((l) => `<text class="pg-line-label" x="${R - 4}" y="${Number(Y(l.y)) - 6}" fill="${color(l)}" text-anchor="end">${esc(l.name)} ${esc(fmt(l.score))}</text>`)
+    .map(
+      (l) =>
+        `<text class="pg-line-label" x="${R - 4}" y="${Number(Y(l.y)) - 6}" fill="${color(l)}" text-anchor="end">${esc(l.name)} ${esc(fmt(l.score))}</text>`
+    )
     .join('')
-  // your best: a smooth curve through each PB, with a soft fill under it
   const curve = smoothPath(c.best.map(([x, y]) => [Number(X(x)), Number(Y(y))]))
-  const area = `<path d="${curve} L${X(c.best.at(-1)[0])},${B} L${X(c.best[0][0])},${B} Z" fill="url(#pg-fill)"/>`
+  const area = `<path d="${curve} L${X(c.best.at(-1)![0])},${B} L${X(c.best[0][0])},${B} Z" fill="url(#pg-fill)"/>`
   const best = `<path d="${curve}" fill="none" class="pg-best-line"/>`
-  const last = c.points.at(-1)
+  const last = c.points.at(-1)!
   const dots = c.points
     .map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.pb ? 4 : 3}" class="${p.pb ? 'pg-dot-pb' : 'pg-dot-run'}"/>`)
     .join('')
   const ring = `<circle cx="${X(last.x)}" cy="${Y(last.y)}" r="7" class="pg-dot-last"/>`
-  // bigger invisible targets for the hover tooltip
   const hits = c.points
-    .map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="9" class="pg-hit" data-score="${esc(fmt(p.score))}" data-ts="${p.ts}" data-pb="${p.pb ? 1 : ''}"/>`)
+    .map(
+      (p) =>
+        `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="9" class="pg-hit" data-score="${esc(fmt(p.score))}" data-ts="${p.ts}" data-pb="${p.pb ? 1 : ''}"/>`
+    )
     .join('')
   return `<svg class="pg-graph" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img" aria-label="Score per run, with your best and the rank lines">
     <defs><linearGradient id="pg-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="pg-fill-top"/><stop offset="1" class="pg-fill-bottom"/></linearGradient></defs>
     ${grid}${bands}${area}${dots}${best}${ring}${labels}${dates}${hits}</svg>`
 }
 
-async function renderScenarioGraph(el) {
+async function renderScenarioGraph(el: HTMLElement): Promise<void> {
+  if (!progressDetail) return
   const { name, days } = progressDetail
   const res = await window.kova.progressScenario(name, days)
   if (!res.ok) {
@@ -131,10 +126,17 @@ async function renderScenarioGraph(el) {
     return renderProgress()
   }
   const { row, chart } = res
-  const stat = (v, label) => `<span class="pg-stat"><span class="num">${v}</span><span class="setting-desc">${label}</span></span>`
-  const odds = row.next && row.odds != null ? (row.odds > 0 && row.odds < 0.005 ? '<1%' : `${Math.round(row.odds * 100)}%`) : '-'
+  const stat = (v: string | number, label: string) =>
+    `<span class="pg-stat"><span class="num">${v}</span><span class="setting-desc">${label}</span></span>`
+  const odds =
+    row.next && row.odds != null
+      ? row.odds > 0 && row.odds < 0.005
+        ? '<1%'
+        : `${Math.round(row.odds * 100)}%`
+      : '-'
   const seg = `<div class="seg" role="radiogroup" aria-label="Range">${RANGES.map(
-    ([d, label]) => `<button role="radio" class="pg-range${d === days ? ' on' : ''}" aria-checked="${d === days}" data-d="${d ?? ''}">${label}</button>`
+    ([d, label]) =>
+      `<button role="radio" class="pg-range${d === days ? ' on' : ''}" aria-checked="${d === days}" data-d="${d ?? ''}">${label}</button>`
   ).join('')}</div>`
   el.innerHTML = `
     <div class="page-head">
@@ -162,11 +164,11 @@ async function renderScenarioGraph(el) {
     </section>`
 }
 
-async function renderProgress() {
+export async function renderProgress(): Promise<void> {
   const el = $('#progress-view')
   if (progressDetail) return renderScenarioGraph(el)
   const res = await window.kova.progressGet(progressOpts)
-  const head = (lead, actions = '') => `
+  const head = (lead: string, actions = '') => `
     <div class="page-head">
       <div class="page-title"><h1>Rank progress</h1><p class="lead">${lead}</p></div>
       <div class="page-actions">${actions}</div>
@@ -181,12 +183,16 @@ async function renderProgress() {
     return
   }
   const { bench, rows, session, loaded, playing } = res
-  const short = (n) => shortScenario(n, bench.difficulty)
-  const diffSeg = bench.difficulties.length > 1
-    ? `<div class="seg" role="radiogroup" aria-label="Difficulty">${bench.difficulties
-        .map((d) => `<button role="radio" class="pg-diff${d === bench.difficulty ? ' on' : ''}" aria-checked="${d === bench.difficulty}" data-d="${esc(d)}">${esc(d)}</button>`)
-        .join('')}</div>`
-    : ''
+  const short = (n: string) => shortScenario(n, bench.difficulty)
+  const diffSeg =
+    bench.difficulties.length > 1
+      ? `<div class="seg" role="radiogroup" aria-label="Difficulty">${bench.difficulties
+          .map(
+            (d) =>
+              `<button role="radio" class="pg-diff${d === bench.difficulty ? ' on' : ''}" aria-checked="${d === bench.difficulty}" data-d="${esc(d)}">${esc(d)}</button>`
+          )
+          .join('')}</div>`
+      : ''
   const sourceMenu = `
     <div class="pg-menu-wrap">
       <button class="pg-source" aria-haspopup="listbox">${esc(bench.label)}</button>
@@ -207,7 +213,7 @@ async function renderProgress() {
           <button class="primary pg-session">Play session</button></section>`
       : ''
 
-  const now = loaded && rows.find((r) => r.name.toLowerCase() === loaded.toLowerCase())
+  const now = loaded ? rows.find((r) => r.name.toLowerCase() === loaded.toLowerCase()) : undefined
   const nowCard = now
     ? (() => {
         const o = oddsText(now)
@@ -238,86 +244,105 @@ async function renderProgress() {
 
   el.innerHTML = `
     ${head('Updates after every run.', `${diffSeg}${sourceMenu}`)}
-    ${bench.connected ? '' : '<p class="pg-note">Connect KovaaK\'s on your kova profile for verified bests. Until then this shows your runs on this PC.</p>'}
+    ${bench.connected ? '' : "<p class=\"pg-note\">Connect KovaaK's on your kova profile for verified bests. Until then this shows your runs on this PC.</p>"}
     ${sessionStrip}${nowCard}
     ${rows.some((r) => r.odds != null) ? '' : '<p class="pg-note pg-note-list">Rank-up odds and the rank-up session appear after 5 runs of a scenario on this PC.</p>'}
     <div class="pg-list">${list}</div>`
 }
 
-// one delegated listener: renderProgress replaces the markup on every run
-$('#progress-view').addEventListener('click', async (e) => {
-  const b = e.target.closest('button')
-  if (!b) return
-  if (b.classList.contains('pg-play')) return window.kova.progressPlay(b.dataset.n)
-  if (b.classList.contains('pg-open')) progressDetail = { name: b.dataset.n, days: 90 }
-  else if (b.classList.contains('pg-back')) progressDetail = null
-  else if (b.classList.contains('pg-range')) progressDetail.days = b.dataset.d ? Number(b.dataset.d) : null
-  else if (b.classList.contains('pg-source')) return b.nextElementSibling.classList.toggle('hidden')
-  else if (b.classList.contains('pg-source-opt')) progressOpts = { source: b.dataset.s }
-  else if (b.classList.contains('pg-diff')) progressOpts = { ...progressOpts, difficulty: b.dataset.d }
-  else if (b.classList.contains('pg-session')) {
-    const res = await window.kova.progressGet(progressOpts)
-    if (res.ok) await window.kova.progressStartSession(res.session)
-  } else if (b.classList.contains('pg-stop')) await window.kova.progressStopSession()
-  else if (b.classList.contains('pg-signin')) {
-    const res = await window.kova.kovaSignIn()
-    if (!res.ok) toast(esc(res.error), 'err')
-    renderKova()
-    return
-  }
-  renderProgress()
-})
-window.kova.onProgressChanged((info) => {
-  if (info?.sessionDone) toast('Rank-up session done.', 'ok')
-  if (view === 'progress') renderProgress()
-})
-let rankupTimer = null
-// Kovi in the pop-up, as on the mascot canvas: "Rank up" wears the new rank's
-// colour (outline, eyes, burst); "New PB" is the pink hop.
-const koviPopup = (c) =>
+let rankupTimer: ReturnType<typeof setTimeout> | undefined
+
+const koviPopup = (c: string): string =>
   `<svg viewBox="0 0 120 200" width="52" height="86" aria-hidden="true" overflow="visible"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="${c}" stroke-width="3"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><path d="M44 74q5-9 10 0M66 74q5-9 10 0" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/>${
     c === '#ff9a9a'
       ? '<path d="M104 24v12M98 30h12M16 46v8M12 50h8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>'
       : `<path d="M104 18v14M97 25h14M14 40v10M9 45h10M108 64v8M104 68h8" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`
   }</svg>`
-// a rank colour comes from kova: only a plain hex reaches the markup
-const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#ff9a9a')
 
-// The rank-up pop-up, also used for a plain PB (no rank dot, no "official" note).
-function showPopup({ title, line, color = null, meta = false }) {
+const safeColor = (c: string | null | undefined): string => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c! : '#ff9a9a')
+
+function showPopup({
+  title,
+  line,
+  color = null,
+  meta = false,
+}: {
+  title: string
+  line: string
+  color?: string | null
+  meta?: boolean
+}): void {
   const box = $('#rankup')
-  box.querySelector('.rankup-kovi').innerHTML = koviPopup(color ? safeColor(color) : '#ff9a9a')
-  box.querySelector('.rankup-dot').classList.toggle('hidden', !color)
-  if (color) box.querySelector('.rankup-dot').style.background = safeColor(color)
-  box.querySelector('.rankup-name').textContent = title
-  box.querySelector('.rankup-line').textContent = line
-  box.querySelector('.rankup-meta').classList.toggle('hidden', !meta)
+  box.querySelector('.rankup-kovi')!.innerHTML = koviPopup(color ? safeColor(color) : '#ff9a9a')
+  const dot = box.querySelector<HTMLElement>('.rankup-dot')!
+  dot.classList.toggle('hidden', !color)
+  if (color) dot.style.background = safeColor(color)
+  box.querySelector('.rankup-name')!.textContent = title
+  box.querySelector('.rankup-line')!.textContent = line
+  box.querySelector('.rankup-meta')!.classList.toggle('hidden', !meta)
   box.classList.remove('hidden')
   clearTimeout(rankupTimer)
   rankupTimer = setTimeout(() => box.classList.add('hidden'), 9000)
 }
-window.kova.onRankUp((info) =>
-  showPopup({
-    title: `${info.rank} on ${shortScenario(info.scenario)}`,
-    line: `${fmt(info.score)}, ${fmt(info.over)} over the line`,
-    color: info.color || '#ff9a9a',
-    meta: true,
-  })
-)
-window.kova.onPb((info) =>
-  showPopup({ title: `New PB on ${shortScenario(info.scenario)}`, line: info.gain == null ? `${fmt(info.score)}, your best on KovaaK's` : `${fmt(info.score)}, +${fmt(info.gain)} over your best` })
-)
 
-// the graph's hover: a run's score and date
-$('#progress-view').addEventListener('mouseover', (e) => {
-  const hit = e.target.closest?.('.pg-hit')
-  const tip = $('#progress-view .pg-tip')
-  if (!tip) return
-  if (!hit) return tip.classList.add('hidden')
-  const card = tip.parentElement.getBoundingClientRect()
-  const r = hit.getBoundingClientRect()
-  tip.innerHTML = `<span><span class="num">${hit.dataset.score}</span>${hit.dataset.pb ? ' <span class="pg-tip-pb">new best</span>' : ''}</span><span class="setting-desc">${esc(dayLabel(keyOf(new Date(Number(hit.dataset.ts)))))}, ${esc(clock(Number(hit.dataset.ts)))}</span>`
-  tip.style.left = `${r.left + r.width / 2 - card.left}px`
-  tip.style.top = `${r.top - card.top}px`
-  tip.classList.remove('hidden')
-})
+export function initProgress(): void {
+  $('#progress-view').addEventListener('click', async (e) => {
+    const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null
+    if (!b) return
+    if (b.classList.contains('pg-play') && b.dataset.n) return window.kova.progressPlay(b.dataset.n)
+    if (b.classList.contains('pg-open') && b.dataset.n) progressDetail = { name: b.dataset.n, days: 90 }
+    else if (b.classList.contains('pg-back')) progressDetail = null
+    else if (b.classList.contains('pg-range') && progressDetail)
+      progressDetail.days = b.dataset.d ? Number(b.dataset.d) : null
+    else if (b.classList.contains('pg-source')) return b.nextElementSibling?.classList.toggle('hidden')
+    else if (b.classList.contains('pg-source-opt')) progressOpts = { source: b.dataset.s }
+    else if (b.classList.contains('pg-diff')) progressOpts = { ...progressOpts, difficulty: b.dataset.d }
+    else if (b.classList.contains('pg-session')) {
+      const res = await window.kova.progressGet(progressOpts)
+      if (res.ok) await window.kova.progressStartSession(res.session)
+    } else if (b.classList.contains('pg-stop')) await window.kova.progressStopSession()
+    else if (b.classList.contains('pg-signin')) {
+      const res = await window.kova.kovaSignIn()
+      if (!res.ok) toast(esc(res.error), 'err')
+      renderKova()
+      return
+    }
+    renderProgress()
+  })
+
+  window.kova.onProgressChanged((info) => {
+    if (info?.sessionDone) toast('Rank-up session done.', 'ok')
+    if (appCtx.view === 'progress') renderProgress()
+  })
+
+  window.kova.onRankUp((info) =>
+    showPopup({
+      title: `${info.rank} on ${shortScenario(info.scenario)}`,
+      line: `${fmt(info.score)}, ${fmt(info.over)} over the line`,
+      color: info.color || '#ff9a9a',
+      meta: true,
+    })
+  )
+  window.kova.onPb((info) =>
+    showPopup({
+      title: `New PB on ${shortScenario(info.scenario)}`,
+      line:
+        info.gain == null
+          ? `${fmt(info.score)}, your best on KovaaK's`
+          : `${fmt(info.score)}, +${fmt(info.gain)} over your best`,
+    })
+  )
+
+  $('#progress-view').addEventListener('mouseover', (e) => {
+    const hit = (e.target as Element | null)?.closest?.('.pg-hit') as SVGElement | null
+    const tip = $('#progress-view .pg-tip') as HTMLElement | null
+    if (!tip) return
+    if (!hit) return tip.classList.add('hidden')
+    const card = tip.parentElement!.getBoundingClientRect()
+    const r = hit.getBoundingClientRect()
+    tip.innerHTML = `<span><span class="num">${hit.dataset.score}</span>${hit.dataset.pb ? ' <span class="pg-tip-pb">new best</span>' : ''}</span><span class="setting-desc">${esc(dayLabel(keyOf(new Date(Number(hit.dataset.ts)))))}, ${esc(clock(Number(hit.dataset.ts)))}</span>`
+    tip.style.left = `${r.left + r.width / 2 - card.left}px`
+    tip.style.top = `${r.top - card.top}px`
+    tip.classList.remove('hidden')
+  })
+}

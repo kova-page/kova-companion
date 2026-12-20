@@ -1,31 +1,15 @@
-// Tournaments: the live match, upcoming tournaments with check-in, past placements.
-// A classic <script> sharing one global scope with renderer.js and hud.js
-// (see index.html for the load order); helpers like $, esc, toast and fmt
-// come from renderer.js.
-// Decided: check-in is only ever the player's click, and a live match only
-// notifies - nothing here checks in or brings the window forward by itself.
-/* exported renderTournaments */
+import { $, appCtx, clock, dayLabel, emptyState, esc, keyOf, koviChampion, ordinal, toast } from './shared'
+import { renderKova } from './kova'
 
-// Kovi's "Locked in" mood from the mascot canvas: your match is live
 const KOVI_LOCKED = `<svg overflow="visible" viewBox="0 0 120 200" width="44" height="74" aria-hidden="true"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="#ff9a9a" stroke-width="4"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><rect x="43" y="68" width="12" height="7" rx="3.5" fill="#ff9a9a"/><rect x="65" y="68" width="12" height="7" rx="3.5" fill="#ff9a9a"/><path d="M30 48h60" stroke="#ff9a9a" stroke-width="9"/><path d="M90 48l14-8M90 48l12 6" stroke="#ff9a9a" stroke-width="5" stroke-linecap="round"/></svg>`
 
-// Kovi's "Champion" mood from the mascot canvas: won the weekly challenge, top 3
-// in a tournament. The crown pokes above the frame, so it overflows rather than shrinking Kovi.
-const koviChampion = (w, h) =>
-  `<svg viewBox="0 0 120 200" overflow="visible" width="${w}" height="${h}" aria-hidden="true" class="kovi-champ"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="#ff9a9a" stroke-width="5"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><path d="M44 74q5-9 10 0M66 74q5-9 10 0" fill="none" stroke="#ff9a9a" stroke-width="6" stroke-linecap="round"/><path d="M40 12L44 -4l10 9 6-12 6 12 10-9 4 16Z" fill="#fbbf24" stroke="#fbbf24" stroke-width="2" stroke-linejoin="round"/></svg>`
-
-const ordinal = (n) => {
-  const s = ['th', 'st', 'nd', 'rd']
-  const v = n % 100
-  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`
-}
-function whenLabel(iso) {
+function whenLabel(iso: string | null | undefined): string {
   if (!iso) return 'Start time not set'
   const d = new Date(iso)
   return `${dayLabel(keyOf(d))}, ${clock(d.getTime())}`
 }
 
-async function renderTournaments() {
+export async function renderTournaments(): Promise<void> {
   const el = $('#tournaments-view')
   const res = await window.kova.tournamentsGet()
   const head = `<div class="page-head"><div class="page-title"><h1>Tournaments</h1>
@@ -38,9 +22,9 @@ async function renderTournaments() {
     return
   }
   const live = res.current.find((t) => t.match && (t.match.status === 'LIVE' || t.match.status === 'READY'))
-  const liveCard = live
+  const liveCard = live?.match
     ? (() => {
-        const m = live.match
+        const m = live.match!
         const isLive = m.status === 'LIVE'
         return `<section class="tn-live">
           ${KOVI_LOCKED}
@@ -81,8 +65,6 @@ async function renderTournaments() {
         <span class="num tn-state tn-place">${t.place && t.place <= 3 ? koviChampion(18, 30) : ''}${t.place ? `${t.tied ? 'T-' : ''}${ordinal(Number(t.place))} of ${Number(t.of)}` : '-'}</span></div>`
     )
     .join('')
-  // Nothing at all: kova's empty state, not a page of empty sections. With past
-  // results the Upcoming section stays and says so in a line.
   if (!liveCard && !upRows && !pastRows) {
     el.innerHTML =
       head + emptyState('idle', 'No tournaments yet', 'Register for one on kova and it shows up here, with a reminder when check-in opens.')
@@ -95,42 +77,43 @@ async function renderTournaments() {
     ${pastRows ? `<section class="block"><div class="section-head"><h2>Past</h2></div><div class="pg-list">${pastRows}</div></section>` : ''}`
 }
 
-$('#tournaments-view').addEventListener('click', async (e) => {
-  const b = e.target.closest('button')
-  if (!b || b.disabled) return
-  if (b.classList.contains('tn-play')) return window.kova.tournamentsPlay(b.dataset.m)
-  if (b.classList.contains('tn-open')) return window.kova.tournamentsOpen(b.dataset.s)
-  if (b.classList.contains('tn-checkin')) {
-    b.disabled = true
-    const res = await window.kova.tournamentsCheckIn(b.dataset.t)
-    toast(res.ok ? 'Checked in.' : esc(res.error || "Couldn't check in."), res.ok ? 'ok' : 'err')
-  } else if (b.classList.contains('tn-signin')) {
-    const res = await window.kova.kovaSignIn()
-    if (!res.ok) toast(esc(res.error), 'err')
-    renderKova()
-    return
-  } else if (!b.classList.contains('tn-retry')) return
-  renderTournaments()
-})
+export function initTournaments(): void {
+  $('#tournaments-view').addEventListener('click', async (e) => {
+    const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null
+    if (!b || b.disabled) return
+    if (b.classList.contains('tn-play') && b.dataset.m) return window.kova.tournamentsPlay(b.dataset.m)
+    if (b.classList.contains('tn-open') && b.dataset.s) return window.kova.tournamentsOpen(b.dataset.s)
+    if (b.classList.contains('tn-checkin') && b.dataset.t) {
+      b.disabled = true
+      const res = await window.kova.tournamentsCheckIn(b.dataset.t)
+      toast(res.ok ? 'Checked in.' : esc(res.error || "Couldn't check in."), res.ok ? 'ok' : 'err')
+    } else if (b.classList.contains('tn-signin')) {
+      const res = await window.kova.kovaSignIn()
+      if (!res.ok) toast(esc(res.error), 'err')
+      renderKova()
+      return
+    } else if (!b.classList.contains('tn-retry')) return
+    renderTournaments()
+  })
 
-window.kova.onTournamentsChanged((info) => {
-  $('.nav-item[data-view="tournaments"] .nav-live').classList.toggle('hidden', !info.live)
-  if (view === 'tournaments') renderTournaments()
-})
-// The reminders: a toast with the one button that matters. Check in stays a click.
-window.kova.onTournamentReminder((r) => {
-  const action =
-    r.kind === 'checkin'
-      ? {
-          label: 'Check in',
-          run: async () => {
-            const res = await window.kova.tournamentsCheckIn(r.id)
-            toast(res.ok ? 'Checked in.' : esc(res.error || "Couldn't check in."), res.ok ? 'ok' : 'err')
-          },
-        }
-      : { label: 'Open', run: () => showView('tournaments') }
-  toast(`<b class="tn-toast-title">${esc(r.title)}</b> ${esc(r.body)}`, 'ok', 20000, action)
-})
-window.kova.onOpenView((v) => {
-  if (v === 'tournaments') showView('tournaments')
-})
+  window.kova.onTournamentsChanged((info) => {
+    $('.nav-item[data-view="tournaments"] .nav-live').classList.toggle('hidden', !info.live)
+    if (appCtx.view === 'tournaments') renderTournaments()
+  })
+  window.kova.onTournamentReminder((r) => {
+    const action =
+      r.kind === 'checkin'
+        ? {
+            label: 'Check in',
+            run: async () => {
+              const res = await window.kova.tournamentsCheckIn(r.id)
+              toast(res.ok ? 'Checked in.' : esc(res.error || "Couldn't check in."), res.ok ? 'ok' : 'err')
+            },
+          }
+        : { label: 'Open', run: () => void appCtx.showView('tournaments') }
+    toast(`<b class="tn-toast-title">${esc(r.title)}</b> ${esc(r.body)}`, 'ok', 20000, action)
+  })
+  window.kova.onOpenView((v) => {
+    if (v === 'tournaments') appCtx.showView('tournaments')
+  })
+}

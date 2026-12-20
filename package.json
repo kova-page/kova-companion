@@ -9,33 +9,42 @@
     "type": "git",
     "url": "https://github.com/kova-page/kova-companion.git"
   },
-  "main": "src/main.js",
+  "main": "out/main.js",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "electron .",
+    "build": "node scripts/build.js",
+    "build:prod": "node scripts/build.js --prod",
+    "build:watch": "node scripts/build.js --watch",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "start": "npm run build && electron .",
     "lint": "eslint .",
-    "core:test": "node src/core/selftest.js && node src/core/selftest-main.js",
-    "dist": "electron-builder",
+    "core:test": "node scripts/build.js --test && node out/test/core/selftest.js && node out/test/core/selftest-main.js",
+    "dist": "npm run build:prod && electron-builder",
     "release": "node scripts/release.js",
-    "release:publish-only": "node scripts/fetch-ffmpeg.js --check && electron-builder --win --publish always"
+    "release:publish-only": "node scripts/fetch-ffmpeg.js --check && npm run build:prod && electron-builder --win --publish always"
   },
   "dependencies": {
     "electron-updater": "^6.8.9"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
     "electron": "^43.1.1",
     "electron-builder": "^26.0.12",
+    "esbuild": "^0.28.2",
     "eslint": "^10.8.1",
-    "globals": "^17.11.0"
+    "globals": "^17.11.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
   },
   "build": {
     "appId": "app.kova.presets",
     "productName": "kova companion",
     "files": [
-      "src/**/*"
+      "out/**/*",
+      "!out/test/**/*"
     ],
     "publish": [
       {
