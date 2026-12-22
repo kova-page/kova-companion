@@ -1659,6 +1659,14 @@ button.play:hover {
 .rows .setting-row + .setting-row {
   border-top: 1px solid var(--border);
 }
+/* autoclipper: the four clip modes drop below their label when the row gets tight */
+#clips-view .setting-row:has(> .seg) {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+#clips-view .setting-row:has(> .seg) > .setting-text {
+  min-width: 200px;
+}
 /* autoclipper: a working setup folds to its summary row */
 .cl-summary {
   cursor: pointer;

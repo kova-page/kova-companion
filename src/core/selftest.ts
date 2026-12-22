@@ -369,6 +369,22 @@ console.log('UI.json validation: ok')
   assert.equal(ru?.why === 'rankup' && ru.rank, 'Jade')
   assert.equal(c.clipReason('every', run, 999, null)?.why, 'run')
   {
+    const start = 1000
+    const earlier = [
+      { ts: 500, score: 950 },
+      { ts: 1000, score: 900 },
+      { ts: 1500, score: 880 },
+    ]
+    assert.equal(c.sessionBest(earlier, start), 900, 'runs from before the session do not count')
+    assert.equal(c.sessionBest(earlier, 2000), null, 'no run yet this session')
+    assert.equal(c.sessionBest(earlier, null), null, 'session start unknown')
+    assert.deepEqual(c.clipReason('session', run, 950, null, false, 900), { why: 'session', gain: 34 })
+    assert.deepEqual(c.clipReason('session', run, 920, null, false, 900), { why: 'pb', gain: 14 }, 'a PB stays a PB')
+    assert.equal(c.clipReason('session', run, 950, null, false, 934), null, 'a tie is not a new high')
+    assert.equal(c.clipReason('session', run, 950, null, false, null), null, 'the first run only sets the bar')
+    assert.equal(c.clipReason('pb', run, 950, null, false, 900), null, 'PB mode ignores session highs')
+  }
+  {
     const pb = (scenario: string, at: number, kind: 'pb' | 'rankup' | 'run' = 'pb', score?: number) => ({
       file: `${scenario}-${at}`,
       scenario,

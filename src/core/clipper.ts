@@ -9,6 +9,7 @@ export type ClipReason =
   | { why: 'run' }
   | { why: 'rankup'; rank: string }
   | { why: 'pb'; gain: number | null }
+  | { why: 'session'; gain: number }
 
 export interface ClipRunInput {
   scenario: string
@@ -17,17 +18,27 @@ export interface ClipRunInput {
   durationMs: number | null
 }
 
+// The best earlier score since KovaaK's was opened; null = no earlier run this session.
+export function sessionBest(earlier: Pick<ClipRunInput, 'ts' | 'score'>[], sessionStart: number | null): number | null {
+  if (sessionStart == null) return null
+  const scores = earlier.filter((r) => r.ts >= sessionStart).map((r) => r.score)
+  return scores.length ? Math.max(...scores) : null
+}
+
 export function clipReason(
   mode: ClipMode,
   run: Pick<ClipRunInput, 'score'>,
   prevBest: number | null,
   rankUp: string | null,
-  pbNoGain = false
+  pbNoGain = false,
+  bestThisSession: number | null = null
 ): ClipReason | null {
   if (mode === 'every') return { why: 'run' }
   if (mode === 'rankup') return rankUp ? { why: 'rankup', rank: rankUp } : null
   if (pbNoGain) return { why: 'pb', gain: null }
   if (prevBest != null && run.score > prevBest) return { why: 'pb', gain: run.score - prevBest }
+  if (mode === 'session' && bestThisSession != null && run.score > bestThisSession)
+    return { why: 'session', gain: run.score - bestThisSession }
   return null
 }
 

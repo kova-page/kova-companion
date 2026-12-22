@@ -3,6 +3,7 @@ import { $, appConfirm, appCtx, clock, dayLabel, emptyState, esc, fileUrl, fmt, 
 
 const CLIP_MODE_HELP: Record<ClipMode, string> = {
   pb: 'A run that beats your best on its scenario.',
+  session: "A run that beats your best on its scenario since you opened KovaaK's. PBs count too.",
   rankup: 'A run that reaches a new rank in the benchmark on Rank progress.',
   every: 'Every finished run.',
 }
@@ -188,8 +189,13 @@ export async function renderClips(): Promise<void> {
       : c.obs.status === 'connected'
         ? 'Replay buffer on · set up in Settings'
         : 'Set up in Settings'
-  const modeLabels: Record<ClipMode, string> = { pb: 'Every PB', rankup: 'Rank-ups', every: 'Every run' }
-  const seg = (['pb', 'rankup', 'every'] as const)
+  const modeLabels: Record<ClipMode, string> = {
+    pb: 'Every PB',
+    session: 'Session highs',
+    rankup: 'Rank-ups',
+    every: 'Every run',
+  }
+  const seg = (['pb', 'session', 'rankup', 'every'] as const)
     .map(
       (m) =>
         `<button role="radio" class="cl-mode${c.mode === m ? ' on' : ''}" aria-checked="${c.mode === m}" data-m="${m}">${modeLabels[m]}</button>`
