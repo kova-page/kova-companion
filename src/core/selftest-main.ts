@@ -98,7 +98,8 @@ const SEAM =
   '\n;module.exports.__test = { flushPending, doApplyPreset, readActiveMerged, deactivatePresets,' +
   ' clampBoundsToWorkArea, finishClip, refreshKovaUser, kovaState,' +
   ' setKovaToken: (v) => { kovaToken = v }, setGameStartedAt: (v) => { gameStartedAt = v },' +
-  ' setGameRunning: (v) => { gameRunningCache = v } }\n'
+  ' setGameRunning: (v) => { gameRunningCache = v },' +
+  ' onRunFinished, setObs: (v) => { obs = v }, pendingClips: () => pendingClips }\n'
 
 interface MainTestHooks {
   flushPending(opts?: { knownClosed?: boolean }): boolean
@@ -118,6 +119,9 @@ interface MainTestHooks {
   setKovaToken(v: string | null): void
   setGameStartedAt(v: number | null): void
   setGameRunning(v: boolean): void
+  onRunFinished(file: string, attempt?: number, sessionStart?: number | null): Promise<void>
+  setObs(v: { request(name: string): Promise<unknown> } | null): void
+  pendingClips(): { run: { score: number }; reason: { why: string; gain?: number | null } }[]
 }
 
 interface NodeModuleInternal {
@@ -618,6 +622,51 @@ test('out-of-order PB clip completion keeps the higher-scoring PB clip', async (
   assert.equal(saved[0].score, 110)
   assert.equal(fs.existsSync(saved[0].file), true)
   assert.equal(env!.trashed.length, 1)
+})
+
+test('session-high mode clips runs that beat this session, not only all-time PBs', async () => {
+  const h = boot('t14-session-high')
+  const stats = path.join(h.install, 'stats')
+  fs.mkdirSync(stats, { recursive: true })
+  const write = (hhmm: string, score: number): string => {
+    const file = `T14 Session High - Challenge - 2026.07.28-${hhmm}.00 Stats.csv`
+    fs.writeFileSync(path.join(stats, file), `Score:,${score}\nScenario:,T14 Session High\nChallenge Start:,${hhmm.replace('.', ':')}:00.000\n`)
+    return file
+  }
+  fs.writeFileSync(
+    path.join(h.userData, 'settings.json'),
+    JSON.stringify({ clip: { on: true, trim: false } })
+  )
+  h.invoke('clip:set', { mode: 'session' })
+  assert.equal((await h.invoke<Promise<{ mode: string }>>('clip:get')).mode, 'session')
+
+  let saves = 0
+  h.t.setObs({ request: async (name) => void (name === 'SaveReplayBuffer' && saves++) })
+  const sessionStart = new Date(2026, 6, 28, 20, 0).getTime()
+  h.t.setGameStartedAt(sessionStart)
+  const origTimeout = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: () => void) => origTimeout(fn, 0)) as unknown as typeof setTimeout
+  try {
+    write('19.00', 1000) // the all-time best, from before the game was opened
+    for (const [hhmm, score] of [['20.05', 800], ['20.10', 850], ['20.15', 840]] as const)
+      await h.t.onRunFinished(write(hhmm, score))
+    h.t.setGameStartedAt(null) // the game is closed right after these two runs
+    for (const [hhmm, score] of [['20.20', 870], ['20.25', 1010]] as const)
+      await h.t.onRunFinished(write(hhmm, score), 0, sessionStart)
+    await new Promise((res) => origTimeout(res, 20))
+  } finally {
+    globalThis.setTimeout = origTimeout
+    h.t.setObs(null)
+  }
+  assert.deepEqual(
+    h.t.pendingClips().map((j) => [j.run.score, j.reason.why, j.reason.gain]),
+    [
+      [850, 'session', 50],
+      [870, 'session', 20],
+      [1010, 'pb', 10],
+    ]
+  )
+  assert.equal(saves, 3)
 })
 
 test('stale kova API 401 or 200 after account switch does not corrupt active session', async () => {

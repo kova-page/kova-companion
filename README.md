@@ -67,7 +67,8 @@ These read KovaaK's own stats folder, so they work without an account:
 - **Sessions** — a calendar of every day you played, with runs, PBs and time per
   day, and a recap when you close KovaaK's.
 - **Autoclipper** — connects to OBS (obs-websocket) and saves a clip of a run from
-  its replay buffer: on every PB, on rank-ups, or every run, trimmed to the run.
+  its replay buffer: on every PB, on session highs, on rank-ups, or every run,
+  trimmed to the run.
   Clips play in the app. Trimming uses a small cut-only, LGPL ffmpeg that ships
   with the app (`scripts/build-ffmpeg.sh`).
 - **PB pop-ups** — Kovi cheers when a run beats your best.

@@ -77,7 +77,7 @@ export interface Resolution {
 }
 
 export type ApplyMode = 'manual' | 'reenter' | 'restart'
-export type ClipMode = 'pb' | 'rankup' | 'every'
+export type ClipMode = 'pb' | 'session' | 'rankup' | 'every'
 
 export interface ClipSettings {
   on: boolean
@@ -331,7 +331,7 @@ export interface ClipRecord {
   scenario: string
   score: number
   why: string
-  kind: 'pb' | 'rankup' | 'run'
+  kind: 'pb' | 'session' | 'rankup' | 'run'
   at: number
   trimmed: boolean
 }

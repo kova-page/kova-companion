@@ -1420,13 +1420,16 @@ async function kovaaksBestBefore(scenario: string, score: number): Promise<{ bes
   return { best, beaten: false }
 }
 
-async function onRunFinished(file: string, attempt = 0): Promise<void> {
+async function onRunFinished(file: string, attempt = 0, sessionStart = gameStartedAt): Promise<void> {
   const install = findInstall()
   if (!install) return
   const run = progress.parseRun(path.join(install, 'stats'), file)
   if (!run) {
     if (attempt < 3)
-      setTimeout(() => onRunFinished(file, attempt + 1).catch((e: unknown) => log('run failed', (e as Error).message)), 1500)
+      setTimeout(
+        () => onRunFinished(file, attempt + 1, sessionStart).catch((e: unknown) => log('run failed', (e as Error).message)),
+        1500
+      )
     return
   }
   const s = progressBench?.scenarios.find((x) => x.name.toLowerCase() === run.scenario.toLowerCase())
@@ -1434,7 +1437,8 @@ async function onRunFinished(file: string, attempt = 0): Promise<void> {
     (r) => r.ts < run.ts
   )
   const earlier = earlierRuns.map((r) => r.score)
-  const firstThisSession = gameStartedAt != null && !earlierRuns.some((r) => r.ts >= gameStartedAt!)
+  const bestThisSession = clipper.sessionBest(earlierRuns, sessionStart)
+  const firstThisSession = sessionStart != null && bestThisSession == null
   const asked = s ? { best: s.best, beaten: false } : await kovaaksBestBefore(run.scenario, run.score)
   const bests = [asked.best, ...earlier].filter((v): v is number => v != null)
   const prevBest = bests.length ? Math.max(...bests) : null
@@ -1456,7 +1460,7 @@ async function onRunFinished(file: string, attempt = 0): Promise<void> {
     const gain = pbNoGain ? null : Math.round((run.score - prevBest!) * 10) / 10
     win?.webContents.send('pb', { scenario: run.scenario, score: run.score, gain })
   }
-  clipRun(run, pbNoGain ? null : prevBest, crossed?.rank || null, pbNoGain, firstThisSession)
+  clipRun(run, pbNoGain ? null : prevBest, crossed?.rank || null, pbNoGain, firstThisSession, bestThisSession)
   if (rankSession && rankSession.names[rankSession.idx]?.toLowerCase() === run.scenario.toLowerCase()) {
     rankSession.left -= 1
     if (rankSession.left <= 0) {
@@ -1478,7 +1482,8 @@ function startStatsWatch(): void {
     statsWatcher = fs.watch(dir, (_type, name) => {
       if (!name || seenStats.has(name) || !k.statsFileScenario(name)) return
       seenStats.add(name)
-      setTimeout(() => onRunFinished(name).catch((e: unknown) => log('run failed', (e as Error).message)), 500)
+      const sessionStart = gameStartedAt // the game may be closed again before the run is read
+      setTimeout(() => onRunFinished(name, 0, sessionStart).catch((e: unknown) => log('run failed', (e as Error).message)), 500)
     })
     statsWatcher.on('error', () => {})
   } catch {
@@ -1685,12 +1690,13 @@ function clipRun(
   prevBest: number | null,
   rank: string | null,
   pbNoGain: boolean,
-  firstThisSession: boolean
+  firstThisSession: boolean,
+  bestThisSession: number | null
 ): void {
   const cfg = clipCfg()
   if (!cfg.on || !obs) return
   if (cfg.skipFirst && firstThisSession) return
-  const reason = clipper.clipReason(cfg.mode, run, prevBest, rank, pbNoGain)
+  const reason = clipper.clipReason(cfg.mode, run, prevBest, rank, pbNoGain, bestThisSession)
   if (!reason) return
   setTimeout(async () => {
     if (!obs) return
@@ -1778,7 +1784,9 @@ async function finishClip(job: PendingClipJob, src: string): Promise<void> {
         ? reason.gain == null
           ? 'PB'
           : `PB +${Math.round(reason.gain * 10) / 10}`
-        : 'Run'
+        : reason.why === 'session'
+          ? `Session high +${Math.round(reason.gain * 10) / 10}`
+          : 'Run'
   const clip: ClipRecord = {
     file: dest,
     scenario: run.scenario,
@@ -1844,7 +1852,7 @@ ipcMain.handle('clip:get', async () => {
     clips: loadClips().filter((c) => fs.existsSync(c.file)),
   }
 })
-const CLIP_MODES: readonly ClipMode[] = ['pb', 'rankup', 'every']
+const CLIP_MODES: readonly ClipMode[] = ['pb', 'session', 'rankup', 'every']
 ipcMain.handle('clip:set', (_e, patch?: Partial<ClipSettings>) => {
   const cur = clipCfg()
   const next = { ...cur }
