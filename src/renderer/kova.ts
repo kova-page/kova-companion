@@ -1,17 +1,10 @@
-// kova account: the sidebar card and the Settings rows.
-// A classic <script> sharing one global scope with renderer.js and hud.js
-// (see index.html for the load order); helpers like $, esc, toast and fmt
-// come from renderer.js.
-/* exported renderKova */
+import { $, appCtx, esc, fmt, rankMark, shortScenario, toast } from './shared'
+import { renderSnipes } from './snipes'
 
-// ---- kova account ---------------------------------------------------------------
-// Three states, one card: signed out (Sign in), waiting for the browser approval
-// (shows the code to compare), signed in (you, links to your profile). Settings
-// gets the matching rows. Every name shown came from kova, so it's escaped.
-// Kovi's "Waiting" mood from the mascot canvas: eyes to the side, three dots
 const KOVI_WAITING = `<svg viewBox="0 0 120 200" width="30" height="50" aria-hidden="true" style="flex: none; overflow: visible"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="#ff9a9a" stroke-width="5"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><rect x="53" y="62" width="8" height="14" rx="4" fill="#ff9a9a"/><rect x="73" y="62" width="8" height="14" rx="4" fill="#ff9a9a"/><circle cx="94" cy="20" r="4" fill="#fff"/><circle cx="104" cy="20" r="4" fill="#fff" opacity="0.7"/><circle cx="114" cy="20" r="4" fill="#fff" opacity="0.4"/></svg>`
+const KOVI_SNIPED = `<svg viewBox="0 0 120 200" width="30" height="50" aria-hidden="true"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="#ff9a9a" stroke-width="5"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><circle cx="49" cy="70" r="5" fill="#ff9a9a"/><circle cx="71" cy="70" r="5" fill="#ff9a9a"/><path d="M18 20c-10 14-10 24 0 24s10-10 0-24Z" fill="#fff"/></svg>`
 
-async function renderKova() {
+export async function renderKova(): Promise<void> {
   const s = await window.kova.kovaGet()
   const card = $('#kova-card')
   const rows = $('#kova-rows')
@@ -93,60 +86,63 @@ async function renderKova() {
       </div>`
       : '')
 }
-// one delegated listener for every slot, since renderKova replaces their markup
-for (const slot of ['#kova-card', '#kova-rows', '#alert-rows'])
-  $(slot).addEventListener('click', async (e) => {
-    const btn = e.target.closest('button')
-    if (!btn) return
-    if (btn.classList.contains('kova-signin')) {
-      btn.disabled = true
-      const res = await window.kova.kovaSignIn()
-      if (!res.ok) toast(esc(res.error), 'err')
-    } else if (btn.classList.contains('kova-cancel')) await window.kova.kovaCancelSignIn()
-    else if (btn.classList.contains('kova-signout')) {
-      await window.kova.kovaSignOut()
-      toast('Signed out of kova.')
-    } else if (btn.classList.contains('kova-sync'))
-      await window.kova.kovaSetSync(btn.getAttribute('aria-checked') !== 'true')
-    else if (btn.classList.contains('kova-pbs')) await window.kova.kovaSetPbPopups(btn.getAttribute('aria-checked') !== 'true')
-    else if (btn.classList.contains('kova-snipes'))
-      await window.kova.kovaSetSnipes(btn.getAttribute('aria-checked') !== 'true')
-    else if (btn.classList.contains('kova-me')) {
-      // the browser takes focus; coming back must not paint the keyboard ring
-      btn.blur()
-      return window.kova.kovaOpen('profile')
-    }
-    else if (btn.classList.contains('kova-overlay')) return window.kova.kovaOpen('overlay')
-    renderKova()
-  })
-let kovaWasSignedIn = null
-// Serialized: sign-in fires kova-changed twice back to back, and two handlers
-// reading `before` at once both saw "signed out" and toasted twice.
-let kovaChangedQueue = Promise.resolve()
-window.kova.onKovaChanged(() => {
-  kovaChangedQueue = kovaChangedQueue.then(async () => {
-    const before = kovaWasSignedIn
-    await renderKova()
-    const now = (await window.kova.kovaGet()).signedIn
-    if (before === false && now) toast('Connected to kova.')
-    kovaWasSignedIn = now
-  }).catch(() => {})
-})
-renderKova().then(async () => (kovaWasSignedIn = (await window.kova.kovaGet()).signedIn))
 
-// A followed player beat your best: Play jumps straight into that scenario.
-// Kovi's "Sniped" mood (shook: dot eyes, a sweat drop), as on the mascot canvas
-const KOVI_SNIPED = `<svg viewBox="0 0 120 200" width="30" height="50" aria-hidden="true"><ellipse cx="60" cy="190" rx="30" ry="5" fill="#000" opacity="0.5"/><rect x="30" y="16" width="60" height="152" rx="30" fill="#0d0d0f" stroke="#ff9a9a" stroke-width="5"/><ellipse cx="69" cy="38" rx="13" ry="6" fill="#2c2c33" transform="rotate(-24 69 38)"/><circle cx="49" cy="70" r="5" fill="#ff9a9a"/><circle cx="71" cy="70" r="5" fill="#ff9a9a"/><path d="M18 20c-10 14-10 24 0 24s10-10 0-24Z" fill="#fff"/></svg>`
-window.kova.onSnipe((p) => {
-  if (view === 'snipes') renderSnipes()
-  toast(
-    `<span class="cl-toast">${KOVI_SNIPED}<span class="sn-text">
-      <b class="tn-toast-title">${esc(p.name)} beat your best</b>
-      <span class="sn-line">${esc(shortScenario(p.scenario))} · <span class="num sn-them">${esc(fmt(p.score))}</span> vs your <span class="num">${esc(fmt(p.mine))}</span></span>
-      ${p.more ? `<span class="sn-line">+${p.more} more scenario${p.more === 1 ? '' : 's'}</span>` : ''}
-    </span></span>`,
-    'ok',
-    20000,
-    { label: 'Play', run: () => window.kova.snipesPlay(p.id) }
-  )
-})
+let kovaWasSignedIn: boolean | null = null
+let kovaChangedQueue: Promise<void> = Promise.resolve()
+
+export function initKova(): void {
+  for (const slot of ['#kova-card', '#kova-rows', '#alert-rows']) {
+    $(slot).addEventListener('click', async (e) => {
+      const btn = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null
+      if (!btn) return
+      if (btn.classList.contains('kova-signin')) {
+        btn.disabled = true
+        const res = await window.kova.kovaSignIn()
+        if (!res.ok) toast(esc(res.error), 'err')
+      } else if (btn.classList.contains('kova-cancel')) await window.kova.kovaCancelSignIn()
+      else if (btn.classList.contains('kova-signout')) {
+        await window.kova.kovaSignOut()
+        toast('Signed out of kova.')
+      } else if (btn.classList.contains('kova-sync'))
+        await window.kova.kovaSetSync(btn.getAttribute('aria-checked') !== 'true')
+      else if (btn.classList.contains('kova-pbs'))
+        await window.kova.kovaSetPbPopups(btn.getAttribute('aria-checked') !== 'true')
+      else if (btn.classList.contains('kova-snipes'))
+        await window.kova.kovaSetSnipes(btn.getAttribute('aria-checked') !== 'true')
+      else if (btn.classList.contains('kova-me')) {
+        btn.blur()
+        return window.kova.kovaOpen('profile')
+      } else if (btn.classList.contains('kova-overlay')) return window.kova.kovaOpen('overlay')
+      renderKova()
+    })
+  }
+
+  window.kova.onKovaChanged(() => {
+    kovaChangedQueue = kovaChangedQueue
+      .then(async () => {
+        const before = kovaWasSignedIn
+        await renderKova()
+        const now = (await window.kova.kovaGet()).signedIn
+        if (before === false && now) toast('Connected to kova.')
+        kovaWasSignedIn = now
+      })
+      .catch(() => {})
+  })
+  renderKova().then(async () => {
+    kovaWasSignedIn = (await window.kova.kovaGet()).signedIn
+  })
+
+  window.kova.onSnipe((p) => {
+    if (appCtx.view === 'snipes') renderSnipes()
+    toast(
+      `<span class="cl-toast">${KOVI_SNIPED}<span class="sn-text">
+        <b class="tn-toast-title">${esc(p.name)} beat your best</b>
+        <span class="sn-line">${esc(shortScenario(p.scenario))} · <span class="num sn-them">${esc(fmt(p.score))}</span> vs your <span class="num">${esc(fmt(p.mine))}</span></span>
+        ${p.more ? `<span class="sn-line">+${p.more} more scenario${p.more === 1 ? '' : 's'}</span>` : ''}
+      </span></span>`,
+      'ok',
+      20000,
+      { label: 'Play', run: () => void window.kova.snipesPlay(p.id) }
+    )
+  })
+}

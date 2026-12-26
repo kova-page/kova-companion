@@ -1,14 +1,12 @@
 # kova companion
 
-A companion app for KovaaK's. Save your **crosshair, theme, sounds and sens** as
-presets and switch with one click or a global hotkey, lay out your HUD, see how far
-each benchmark scenario is from your next rank, look back over every session, and
-let OBS clip your PBs. Sign in with [kova](https://kova.page) and it also shows
-your tournaments, your team's weekly challenge and your live setup on stream.
+A companion app for KovaaK's which allows you to save your **crosshair, theme, sounds and sens** as presets and switch with one click or a global hotkey. You can also lay out your HUD, see how far each benchmark scenario is from your next rank, look back over every session, and
+let OBS automatically clip your PBs. Sign in with [kova](https://kova.page) and you can also
+see your tournaments, weekly team challenges and your live setup on stream.
 
-Windows only (KovaaK's is a Windows game). Free and open source.
+Windows only at the moment. Free and open source.
 
-> Unofficial community tool. Not affiliated with or endorsed by KovaaK's /
+> Please note this is an unofficial community tool and is not affiliated with or endorsed by KovaaK's /
 > FPSAimTrainer.
 
 ## Install
@@ -19,20 +17,17 @@ Paste this into PowerShell:
 irm pyvno.xyz/install.ps1 | iex
 ```
 
-That grabs the newest release and runs it. No admin rights needed, kova companion
-installs for your user only, and it finds your KovaaK's install through Steam by
-itself. From then on the app updates itself, so you only ever run this once.
+This downloads the latest release straight from GitHub and runs it without needing admin privileges. The companion then finds your Kovaak's install through steam.
 
-Prefer clicking? Download the **kova companion setup exe** from the
-[releases page](https://github.com/kova-page/kova-companion/releases/latest) instead.
+There is also a manual download available, naviagte to the [release page](https://github.com/kova-page/kova-companion/releases/latest) and download the **kova companion setup exe**.
 Windows SmartScreen may warn you the first time you run a downloaded copy,
-because the installer isn't code-signed yet. Click **More info → Run anyway**.
+because as the installer isn't code-signed yet. Click **More info → Run anyway**.
 
 ## What it does
 
 ### Presets
 
-A preset is a snapshot of how your game looks and sounds. Applying one rewrites
+A preset contains all your themes and hitsounds in one profile. Applying one rewrites
 only the matching keys in KovaaK's own settings files, leaving everything else
 untouched.
 
@@ -45,46 +40,46 @@ untouched.
 
 Around them:
 
-- **Global hotkeys** — bind a preset to a key combo that works while you're in game.
-- **Live theme swapping** — select the bundled `!KovaPreset` theme in game once, and
-  theme changes apply without restarting: switch to any other theme and back to
+- **Global hotkeys** - bind a preset to a key combo that works while you're in game.
+- **Live theme swapping** - select the bundled `!KovaPreset` theme in game once, and
+  theme changes apply without having to restart: switch to any other theme and back to
   `!KovaPreset` to load the new one.
-- **One-tap scenario re-enter** — reloads your current scenario through Steam so a
+- **One-tap scenario re-enter** - reloads your current scenario through Steam so a
   change goes live immediately, optionally automatic after a hotkey apply.
-- **HUD editor** — drag your in-game HUD windows on a virtual screen with snapping,
+- **HUD editor** - drag your in-game HUD windows on a virtual screen with snapping,
   alignment, even spacing and undo, instead of nudging them in game. Saved layouts
-  apply immediately while KovaaK's is closed, or queue for its next quit.
-- **Import / export** — share a preset as a `.kovapreset.json` file.
-- **Restore original setup** — puts every setting back to how it was before
+  apply immediately while KovaaK's is closed, or stay in queue for its next quit.
+- **Import / export** - share a preset as a `.kovapreset.json` file.
+- **Restore original setup** - puts every setting back to how it was before
   kova companion ever touched it.
-- **Tray resident** — closing the window keeps hotkeys alive in the tray. Kovi, the
+- **Close to tray** - closing the window keeps hotkeys alive in the tray. Kovi, the
   tray icon, is awake while KovaaK's runs.
 
 ### Progress and stream
 
-These read KovaaK's own stats folder, so they work without an account:
+These read KovaaK's own stats folder, so they work without a kova account:
 
-- **Sessions** — a calendar of every day you played, with runs, PBs and time per
-  day, and a recap when you close KovaaK's.
-- **Autoclipper** — connects to OBS (obs-websocket) and saves a clip of a run from
-  its replay buffer: on every PB, on rank-ups, or every run, trimmed to the run.
+- **Sessions** - a calendar of every day you played, with runs, PBs and time per
+  day and a recap when you close KovaaK's.
+- **Autoclipper** - connects to OBS over obs-websocket and saves a clip of a run using
+  replay buffer: on every PB, on rank-ups, or every run, trimmed to only the run.
   Clips play in the app. Trimming uses a small cut-only, LGPL ffmpeg that ships
   with the app (`scripts/build-ffmpeg.sh`).
-- **PB pop-ups** — Kovi cheers when a run beats your best.
+- **PB pop-ups** - Kovi cheers for you when a run beats your best.
 
 ### With a kova account
 
-Sign-in happens in your browser on kova.page, so the app never sees your Discord
+Sign-in happens in your browser on kova.page, so the app never has to see your Discord
 login. Local runs drive what the app shows, but it **never writes PBs or ranks to
-kova**: those come from KovaaK's verified scores.
+kova** as those come from KovaaK's verified scores.
 
-- **Rank progress** — every scenario of your benchmark, how far you are from the
+- **Rank progress** - every scenario of your benchmark, how far you are from the
   next rank, the odds of getting there, a score graph, and a rank-up session that
   launches the scenarios you're closest on.
-- **Tournaments** — your upcoming matches, a reminder when check-in opens, and one
-  click to launch the match scenario. Check-in is always your click.
-- **Weekly challenge** — your team's scenario of the week, standings and past weeks.
-- **Snipe alerts** — when someone you follow beats your best on a scenario you play.
+- **Tournaments** - your upcoming matches, a reminder when check-in opens, and one
+  click to launch the match scenario. Note you can only check-in manually.
+- **Weekly challenge** - your team's scenario of the week, standings and past weeks.
+- **Snipe alerts** - when someone you follow beats your personal best.
 - **Live setup on stream** — while KovaaK's runs, your kova stream overlay shows
   your sens, FOV, crosshair and sounds.
 
@@ -129,7 +124,7 @@ developers allow for external tools. Scenario re-entry uses the official
 
 ## Development
 
-Patches welcome — [CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules.
+Patches welcome - please read [CONTRIBUTING.md](CONTRIBUTING.md) before writing patches.
 
 ```bash
 npm install

@@ -1,17 +1,18 @@
-// Weekly challenge: each of your teams' scenario of the week, its standings and
-// past weeks, all from kova (GET /api/companion/challenge). Same shared global
-// scope as the other page scripts; ordinal() comes from tournaments.js.
-/* exported renderChallenge */
+import type { ChallengeTeam } from '../shared/types'
+import { $, emptyState, esc, fmt, koviChampion, ordinal, toast } from './shared'
+import { renderKova } from './kova'
 
-let challengeTeamSlug = null // the team tab you picked, kept across re-renders
+let challengeTeamSlug: string | null = null
 
-function placeLine(t) {
+function placeLine(t: ChallengeTeam): string {
   if (t.place == null) return "You haven't played it yet"
   const where = `You're <span class="ch-strong">${ordinal(Number(t.place))}</span> of ${Number(t.of)}`
-  return t.behind == null ? where : `${where} · <span class="num">${esc(fmt(t.behind))}</span> behind ${ordinal(Number(t.place) - 1)}`
+  return t.behind == null
+    ? where
+    : `${where} · <span class="num">${esc(fmt(t.behind))}</span> behind ${ordinal(Number(t.place) - 1)}`
 }
 
-async function renderChallenge() {
+export async function renderChallenge(): Promise<void> {
   const el = $('#challenge-view')
   const res = await window.kova.challengeGet()
   const head = `<div class="page-head"><div class="page-title"><h1>Weekly challenge</h1>
@@ -24,7 +25,9 @@ async function renderChallenge() {
     return
   }
   if (!res.teams.length) {
-    el.innerHTML = head + emptyState('idle', 'No weekly challenge yet', "A team admin turns it on in the team's Discord settings on kova.")
+    el.innerHTML =
+      head +
+      emptyState('idle', 'No weekly challenge yet', "A team admin turns it on in the team's Discord settings on kova.")
     return
   }
   const t = res.teams.find((x) => x.team.slug === challengeTeamSlug) || res.teams[0]
@@ -32,7 +35,10 @@ async function renderChallenge() {
   const tabs =
     res.teams.length > 1
       ? `<div class="seg ch-tabs" role="tablist" aria-label="Team">${res.teams
-          .map((x) => `<button role="tab" class="ch-tab${x === t ? ' on' : ''}" aria-selected="${x === t}" data-s="${esc(x.team.slug)}">${esc(x.team.name)}</button>`)
+          .map(
+            (x) =>
+              `<button role="tab" class="ch-tab${x === t ? ' on' : ''}" aria-selected="${x === t}" data-s="${esc(x.team.slug)}">${esc(x.team.name)}</button>`
+          )
           .join('')}</div>`
       : ''
   const rows = t.standings
@@ -68,19 +74,21 @@ async function renderChallenge() {
     ${past ? `<section class="block"><div class="section-head"><h2>Past weeks</h2></div><div class="pg-list">${past}</div></section>` : ''}`
 }
 
-$('#challenge-view').addEventListener('click', async (e) => {
-  const b = e.target.closest('button')
-  if (!b) return
-  if (b.classList.contains('ch-tab')) {
-    challengeTeamSlug = b.dataset.s
-    return renderChallenge()
-  }
-  if (b.classList.contains('ch-play')) return window.kova.challengePlay(challengeTeamSlug)
-  if (b.classList.contains('ch-open')) return window.kova.challengeOpen(challengeTeamSlug)
-  if (b.classList.contains('ch-signin')) {
-    const res = await window.kova.kovaSignIn()
-    if (!res.ok) toast(esc(res.error), 'err')
-    return renderKova()
-  }
-  if (b.classList.contains('ch-retry')) renderChallenge()
-})
+export function initChallenge(): void {
+  $('#challenge-view').addEventListener('click', async (e) => {
+    const b = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null
+    if (!b) return
+    if (b.classList.contains('ch-tab')) {
+      challengeTeamSlug = b.dataset.s || null
+      return renderChallenge()
+    }
+    if (b.classList.contains('ch-play') && challengeTeamSlug) return window.kova.challengePlay(challengeTeamSlug)
+    if (b.classList.contains('ch-open') && challengeTeamSlug) return window.kova.challengeOpen(challengeTeamSlug)
+    if (b.classList.contains('ch-signin')) {
+      const res = await window.kova.kovaSignIn()
+      if (!res.ok) toast(esc(res.error), 'err')
+      return renderKova()
+    }
+    if (b.classList.contains('ch-retry')) renderChallenge()
+  })
+}

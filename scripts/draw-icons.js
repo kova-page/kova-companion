@@ -1,13 +1,4 @@
-// Draws the app and tray icons: Kovi's face, a pink squircle whose only mark is
-// his two eyes. Every size is drawn on its own (eyes snapped to whole pixels up
-// to 32 px) instead of one big image scaled down, which is what blurs an icon.
-//
-//   npx electron scripts/draw-icons.js
-//
-// Writes src/assets/app.ico (every size Windows asks for: taskbar 24/30/36 at
-// 100/125/150%, title bar 16/20, Start 32/40/48, Explorer up to 256) and the tray
-// PNGs Electron picks per display scale (tray-awake.png, @1.25x ... @2x, and the
-// same for tray-asleep: grey, eyes shut, while KovaaK's is closed).
+// Run: npx electron scripts/draw-icons.js
 const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -16,9 +7,7 @@ const ASSETS = path.join(__dirname, '..', 'src', 'assets')
 const ICO_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 64, 96, 128, 256]
 const TRAY_SCALES = { '': 16, '@1.25x': 20, '@1.5x': 24, '@1.75x': 28, '@2x': 32 }
 
-// Runs in the page: canvas drawing, returns a PNG data URL.
 const DRAW = `
-// superellipse (n = 5): the squircle app icons use, fuller than a rounded rect
 function squircle(g, x, y, s) {
   const n = 5, r = s / 2, cx = x + r, cy = y + r
   g.beginPath()
@@ -36,7 +25,6 @@ function kovi(N, asleep) {
   c.width = c.height = N
   const g = c.getContext('2d')
   const small = N <= 32
-  // tray and title bar sizes fill the square; larger ones keep a hair of margin
   const m = N <= 20 ? 0 : N * 0.03, s = N - 2 * m
 
   squircle(g, m, m, s)
@@ -47,7 +35,6 @@ function kovi(N, asleep) {
   g.fill()
 
   if (N >= 48) {
-    // soft top light and a hairline edge: depth without decoration
     g.save()
     squircle(g, m, m, s)
     g.clip()
@@ -63,7 +50,6 @@ function kovi(N, asleep) {
     g.stroke()
   }
 
-  // eyes: tall pills a little above centre, close together
   let ew = s * 0.15, eh = s * 0.3, gap = s * 0.14, ey = m + s * 0.27
   if (small) {
     ew = Math.max(2, Math.round(ew))
@@ -100,7 +86,6 @@ function kovi(N, asleep) {
   return c.toDataURL('image/png')
 }`
 
-// ICO with PNG frames (Vista and later read PNG at every size)
 function ico(frames) {
   const head = Buffer.alloc(6)
   head.writeUInt16LE(1, 2)
